@@ -51,4 +51,36 @@ describe("TikTokPostTab", () => {
     expect(screen.getByText("This TikTok is ready for review.")).toBeInTheDocument();
     expect(screen.getByText(/not comment text/i)).toBeInTheDocument();
   });
+
+  it("does not show an external Open on TikTok link", async () => {
+    vi.mocked(getTikTokTrackedPost).mockResolvedValueOnce({
+      id: "tracked",
+      video_id: "video",
+      caption: "A TikTok post",
+      published_at: "2026-11-20T00:00:00Z",
+      created_at: "2026-11-20T00:00:00Z",
+      permalink: "https://www.tiktok.com/@creator/video/1",
+      views: 1234,
+      likes: 120,
+      comments: 4,
+      shares: 3,
+      engagement_rate: 10.3,
+      analysis: {
+        comparable: false,
+        comparable_count: 0,
+        summary: "This TikTok is ready for review.",
+        stands_out: [],
+        weaker: [],
+        usual_ranges: [],
+        age_days: 4,
+        media_format: "Video",
+        audience_comments: { state: "unavailable", message: "Not available." },
+      },
+    });
+
+    render(<TikTokPostTab session={session} trackedId="tracked" onBack={() => {}} />);
+
+    expect(await screen.findByText("1,234")).toBeInTheDocument();
+    expect(screen.queryByText("Open on TikTok")).not.toBeInTheDocument();
+  });
 });

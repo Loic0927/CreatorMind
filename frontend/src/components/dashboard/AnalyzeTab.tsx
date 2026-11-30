@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   NotComparableReason,
-  RangeRow,
   Session,
   TikTokTrackedPost,
   TrackedPost,
@@ -15,15 +14,15 @@ import {
   refreshTrackedPost,
 } from "@/lib/postbridge";
 import { AiConsentDialog } from "@/components/dashboard/AiConsentDialog";
-import { errorMessage, formatMetric, formatNumber, formatRate, metricLabel } from "@/lib/format";
+import { errorMessage, formatNumber, formatRate, metricLabel } from "@/lib/format";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
+import { FindingCard, Headline, RangeBar } from "@/components/dashboard/AnalysisParts";
 import { parseSummary } from "@/lib/summary";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const staleMessage = "Couldn't update, showing earlier data";
-const markerColors: Record<RangeRow["status"], string> = { above: "#15803D", below: "#92400E", inside: "#076BD1" };
 const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong";
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -352,7 +351,7 @@ export function AnalyzeTab({
                 </div>
                 <div className="space-y-5">
                   {analysis.usual_ranges.map((row) => (
-                    <Range key={row.metric} row={row} />
+                    <RangeBar key={row.metric} row={row} />
                   ))}
                 </div>
               </Card>
@@ -416,93 +415,5 @@ export function AnalyzeTab({
         onNotNow={() => setConsentDialogOpen(false)}
       />
     </section>
-  );
-}
-
-function Headline({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-[20px] font-black leading-none sm:text-[26px]">{value}</p>
-      <p className="mt-2 text-[12px] text-muted sm:text-[13px]">{label}</p>
-    </div>
-  );
-}
-
-function FindingCard({
-  title,
-  positive = false,
-  rows,
-  empty,
-}: {
-  title: string;
-  positive?: boolean;
-  rows: RangeRow[];
-  empty: string;
-}) {
-  return (
-    <Card>
-      <p
-        className={`text-[11px] font-black uppercase tracking-[.06em] ${positive ? "text-green-800" : "text-amber-800"}`}
-      >
-        {title}
-      </p>
-      {rows.length ? (
-        <div className="mt-3 space-y-3">
-          {rows.map((row) => (
-            <div key={row.metric} className="flex items-baseline justify-between gap-3 text-sm">
-              <b>
-                {metricLabel[row.metric]}: {formatMetric(row.metric, row.value)}
-              </b>
-              <span className="shrink-0 text-muted">
-                usual {formatMetric(row.metric, row.usual_min)}–{formatMetric(row.metric, row.usual_max)}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="mt-3 text-sm text-muted">{empty}</p>
-      )}
-    </Card>
-  );
-}
-
-function Range({ row }: { row: RangeRow }) {
-  const [showValue, setShowValue] = useState(false);
-  const label = metricLabel[row.metric];
-  const detail = `${formatMetric(row.metric, row.value)} · ${row.status === "inside" ? `#${row.rank}` : row.status}`;
-  return (
-    <div className="grid grid-cols-[72px_1fr] items-center gap-3 text-sm sm:grid-cols-[88px_1fr_108px]">
-      <span className="font-semibold">
-        <span className="sm:hidden">{row.metric === "engagement_rate" ? "Engage." : label}</span>
-        <span className="hidden sm:inline">{label}</span>
-      </span>
-      <button
-        type="button"
-        aria-label={`${label}: ${detail}`}
-        aria-expanded={showValue}
-        onClick={() => setShowValue((current) => !current)}
-        className="relative h-8 w-full rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-      >
-        <span className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-subtle" />
-        <span
-          className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full bg-line-strong"
-          style={{ left: `${row.band_start}%`, width: `${Math.max(2, row.band_end - row.band_start)}%` }}
-        />
-        <span
-          className="absolute top-1/2 h-[14px] w-[14px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface"
-          style={{ left: `${row.marker}%`, background: markerColors[row.status] }}
-        />
-        {showValue ? (
-          <span
-            role="tooltip"
-            className="absolute bottom-7 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-xs font-bold text-white shadow-float"
-            style={{ left: `${Math.min(92, Math.max(8, row.marker))}%` }}
-          >
-            {detail}
-          </span>
-        ) : null}
-      </button>
-      <span className="hidden text-right text-muted sm:block">{detail}</span>
-    </div>
   );
 }

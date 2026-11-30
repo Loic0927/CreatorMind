@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Session,
-  TikTokAnalysisRow,
   TikTokMetricKey,
   TikTokTrackedPost,
   getTikTokTrackedPost,
@@ -11,6 +10,7 @@ import {
 } from "@/lib/postbridge";
 import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { Card, PageTitle } from "@/components/dashboard/ui";
+import { FindingCard, Headline, RangeBar } from "@/components/dashboard/AnalysisParts";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -19,13 +19,8 @@ const metricLabels: Record<TikTokMetricKey, string> = {
   shares: "Shares",
   comments: "Comments",
 };
-const markerColors: Record<TikTokAnalysisRow["status"], string> = {
-  above: "#15803D",
-  below: "#92400E",
-  inside: "#076BD1",
-};
-const formatTikTokMetric = (metric: TikTokMetricKey, value: number) =>
-  metric === "engagement_rate" ? formatRate(value) : formatNumber(value);
+const shortDate = (date: string) =>
+  new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 export function TikTokPostTab({
   session,
@@ -98,14 +93,14 @@ export function TikTokPostTab({
               <div className="flex min-w-0 flex-1 flex-col">
                 <p className="truncate text-[17px] font-black lg:text-lg">{post.caption || "TikTok post"}</p>
                 <p className="mt-1 text-[13px] text-muted">
-                  {post.published_at ? new Date(post.published_at).toLocaleDateString() : "Date unavailable"} · Video ·{" "}
+                  {post.published_at ? shortDate(post.published_at) : "Date unavailable"} · Video ·{" "}
                   {analysis?.age_days ?? 0} days
                 </p>
                 <button
                   type="button"
                   onClick={() => void refresh()}
                   disabled={refreshing || cooldown}
-                  className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 text-[13px] font-semibold text-primary disabled:opacity-50"
+                  className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 pb-0 text-[13px] font-semibold text-primary disabled:opacity-50"
                 >
                   {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh metrics"}
                 </button>
@@ -117,14 +112,12 @@ export function TikTokPostTab({
               <Headline label="Engagement" value={formatRate(post.engagement_rate)} />
             </div>
           </Card>
-
           {analysis?.summary ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              <p className="mt-3 text-[15px] leading-5">{analysis.summary}</p>
+              <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
             </Card>
           ) : null}
-
           {analysis?.comparable ? (
             <>
               <div className="grid gap-4 lg:grid-cols-2">
@@ -133,14 +126,25 @@ export function TikTokPostTab({
                   positive
                   rows={analysis.stands_out}
                   empty="Nothing is above the usual range."
+                  labels={metricLabels}
                 />
-                <FindingCard title="Weaker" rows={analysis.weaker} empty="Nothing is weaker than usual." />
+                <FindingCard
+                  title="Weaker"
+                  rows={analysis.weaker}
+                  empty="Nothing is weaker than usual."
+                  labels={metricLabels}
+                />
               </div>
               <Card>
-                <h2 className="mb-4 text-xl font-black">Usual range</h2>
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-xl font-black">Usual range</h2>
+                  <span aria-hidden className="text-lg">
+                    ⌃
+                  </span>
+                </div>
                 <div className="space-y-5">
                   {analysis.usual_ranges.map((row) => (
-                    <TikTokRange key={row.metric} row={row} />
+                    <RangeBar key={row.metric} row={row} labels={metricLabels} />
                   ))}
                 </div>
               </Card>
@@ -150,112 +154,15 @@ export function TikTokPostTab({
               <p className="text-sm text-muted">Track at least three TikTok posts to compare their usual ranges.</p>
             </Card>
           )}
-
           <Card>
             <h2 className="text-xl font-black">Audience comments</h2>
-            <p className="mt-3 text-sm leading-5 text-muted">
+            <p className="mt-4 text-sm leading-5 text-muted">
               {analysis?.audience_comments.message ??
                 "TikTok Display API provides the public comment count, but not comment text."}
             </p>
           </Card>
-
-          {post.permalink ? (
-            <a
-              href={post.permalink}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-block min-h-10 px-1 py-2 text-sm font-bold text-primary"
-            >
-              Open on TikTok
-            </a>
-          ) : null}
         </div>
       )}
     </section>
-  );
-}
-
-function Headline({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <p className="text-[20px] font-black leading-none sm:text-[26px]">{value}</p>
-      <p className="mt-2 text-[12px] text-muted sm:text-[13px]">{label}</p>
-    </div>
-  );
-}
-
-function FindingCard({
-  title,
-  positive = false,
-  rows,
-  empty,
-}: {
-  title: string;
-  positive?: boolean;
-  rows: TikTokAnalysisRow[];
-  empty: string;
-}) {
-  return (
-    <Card>
-      <p
-        className={`text-[11px] font-black uppercase tracking-[.06em] ${positive ? "text-green-800" : "text-amber-800"}`}
-      >
-        {title}
-      </p>
-      {rows.length ? (
-        <div className="mt-3 space-y-3">
-          {rows.map((row) => (
-            <div key={row.metric} className="flex items-baseline justify-between gap-3 text-sm">
-              <b>
-                {metricLabels[row.metric]}: {formatTikTokMetric(row.metric, row.value)}
-              </b>
-              <span className="shrink-0 text-muted">
-                usual {formatTikTokMetric(row.metric, row.usual_min)}–{formatTikTokMetric(row.metric, row.usual_max)}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="mt-3 text-sm text-muted">{empty}</p>
-      )}
-    </Card>
-  );
-}
-
-function TikTokRange({ row }: { row: TikTokAnalysisRow }) {
-  const [showValue, setShowValue] = useState(false);
-  const label = metricLabels[row.metric];
-  const detail = `${formatTikTokMetric(row.metric, row.value)} · ${row.status === "inside" ? `#${row.rank}` : row.status}`;
-  return (
-    <div className="grid grid-cols-[72px_1fr] items-center gap-3 text-sm sm:grid-cols-[88px_1fr_108px]">
-      <span className="font-semibold">{row.metric === "engagement_rate" ? "Engage." : label}</span>
-      <button
-        type="button"
-        aria-label={`${label}: ${detail}`}
-        aria-expanded={showValue}
-        onClick={() => setShowValue((current) => !current)}
-        className="relative h-8 w-full rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-      >
-        <span className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-subtle" />
-        <span
-          className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full bg-line-strong"
-          style={{ left: `${row.band_start}%`, width: `${Math.max(2, row.band_end - row.band_start)}%` }}
-        />
-        <span
-          className="absolute top-1/2 h-[14px] w-[14px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface"
-          style={{ left: `${row.marker}%`, background: markerColors[row.status] }}
-        />
-        {showValue ? (
-          <span
-            role="tooltip"
-            className="absolute bottom-7 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-xs font-bold text-white shadow-float"
-            style={{ left: `${Math.min(92, Math.max(8, row.marker))}%` }}
-          >
-            {detail}
-          </span>
-        ) : null}
-      </button>
-      <span className="hidden text-right text-muted sm:block">{detail}</span>
-    </div>
   );
 }
