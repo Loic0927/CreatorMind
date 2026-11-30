@@ -51,6 +51,7 @@ def test_gemini_feedback_uses_sdk_timeout_json_mode_schema_and_system_instructio
         "system_instruction": feedback.FEEDBACK_SYSTEM_INSTRUCTION,
         "temperature": feedback.FEEDBACK_TEMPERATURE,
         "max_output_tokens": feedback.FEEDBACK_MAX_OUTPUT_TOKENS,
+        "thinking_level": feedback.FEEDBACK_THINKING_LEVEL,
         "response_mime_type": "application/json",
         "response_schema": feedback.FEEDBACK_RESPONSE_SCHEMA,
         "timeout_ms": 9000,
@@ -82,6 +83,21 @@ def test_gemini_feedback_retries_invalid_json_without_thread_timeout():
 
     assert result.payload == PAYLOAD
     assert len(calls) == 2
+
+
+def test_gemini_feedback_preserves_invalid_json_diagnostics_after_retry():
+    generated = GeminiGeneration(
+        text='{"diagnosis":"truncated',
+        token_usage={"thoughts_token_count": 1800, "candidates_token_count": 248},
+        finish_reason="MAX_TOKENS",
+    )
+
+    with pytest.raises(feedback.GeminiUpstreamError, match="finish_reason=MAX_TOKENS") as failure:
+        feedback.GeminiFeedbackProvider(generator=lambda _prompt, **_kwargs: generated).generate(FACTS)
+
+    assert failure.value.raw_response == generated.text
+    assert failure.value.token_usage == generated.token_usage
+    assert failure.value.finish_reason == "MAX_TOKENS"
 
 
 def test_gemini_feedback_preserves_upstream_error_after_retry():
@@ -167,13 +183,21 @@ def test_generate_summary_persists_gemini_error_details_in_generation_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     error_message = "Gemini request failed (HTTP 400): INVALID_ARGUMENT: response_schema rejected"
+    raw_response = '{"diagnosis":"truncated'
+    token_usage = {"thoughts_token_count": 1800, "candidates_token_count": 248}
 
     class Provider:
         name = "gemini"
         model = "unit-test-model"
 
         def generate(self, facts, *, media_input=None, analysis_context=None):
-            raise feedback.GeminiUpstreamError(error_message, status_code=400)
+            raise feedback.GeminiUpstreamError(
+                error_message,
+                status_code=400,
+                raw_response=raw_response,
+                token_usage=token_usage,
+                finish_reason="MAX_TOKENS",
+            )
 
     log_calls = []
     database_url = f"sqlite:///{(tmp_path / 'feedback-error.db').as_posix()}"
@@ -192,7 +216,8 @@ def test_generate_summary_persists_gemini_error_details_in_generation_log(
     assert len(log_calls) == 1
     args, kwargs = log_calls[0]
     assert args[4] == "error"
-    assert args[6] == error_message
+    assert args[6] == f"{error_message}\nRAW_RESPONSE={raw_response}"
+    assert args[7] == token_usage
     assert kwargs == {}
     engine_for_url(database_url).dispose()
     engine_for_url.cache_clear()

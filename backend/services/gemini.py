@@ -23,9 +23,20 @@ class GeminiConfigurationError(RuntimeError):
 class GeminiUpstreamError(RuntimeError):
     """Raised with safe upstream diagnostics when Gemini cannot complete a request."""
 
-    def __init__(self, message: str, *, status_code: int | str | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | str | None = None,
+        raw_response: str | None = None,
+        token_usage: dict[str, Any] | None = None,
+        finish_reason: str | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.raw_response = raw_response
+        self.token_usage = token_usage
+        self.finish_reason = finish_reason
 
 
 GeminiClientFactory = Callable[..., Any]
@@ -38,6 +49,7 @@ GeminiImagePartFactory = GeminiMediaPartFactory
 class GeminiGeneration:
     text: str
     token_usage: dict[str, Any] | None = None
+    finish_reason: str | None = None
 
 
 def _client_factory(api_key: str, model_name: str, *, timeout_ms: int | None = None) -> Any:
@@ -68,10 +80,18 @@ def _generation_config(
     max_output_tokens: int | None,
     response_mime_type: str | None,
     response_schema: Any | None,
+    thinking_level: str | None = None,
 ) -> Any | None:
     if all(
         value is None
-        for value in (system_instruction, temperature, max_output_tokens, response_mime_type, response_schema)
+        for value in (
+            system_instruction,
+            temperature,
+            max_output_tokens,
+            response_mime_type,
+            response_schema,
+            thinking_level,
+        )
     ):
         return None
     try:
@@ -84,6 +104,9 @@ def _generation_config(
         max_output_tokens=max_output_tokens,
         response_mime_type=response_mime_type,
         response_schema=response_schema,
+        thinking_config=(
+            types.ThinkingConfig(thinking_level=thinking_level.strip().upper()) if thinking_level else None
+        ),
     )
 
 
@@ -146,6 +169,17 @@ def _token_usage(response: Any) -> dict[str, Any] | None:
     return values or None
 
 
+def _finish_reason(response: Any) -> str | None:
+    candidates = getattr(response, "candidates", None)
+    if not candidates:
+        return None
+    value = getattr(candidates[0], "finish_reason", None)
+    if value is None:
+        return None
+    resolved = getattr(value, "value", value)
+    return str(resolved) if resolved is not None else None
+
+
 def generate_gemini_content(
     prompt: str,
     *,
@@ -160,6 +194,7 @@ def generate_gemini_content(
     max_output_tokens: int | None = None,
     response_mime_type: str | None = None,
     response_schema: Any | None = None,
+    thinking_level: str | None = None,
     timeout_ms: int | None = None,
     return_usage: bool = False,
 ) -> str | GeminiGeneration:
@@ -176,12 +211,17 @@ def generate_gemini_content(
     if (image_bytes is None) != (image_mime_type is None):
         raise GeminiConfigurationError("Image bytes and MIME type must be provided together.")
 
+    generation_options: dict[str, Any] = {
+        "system_instruction": system_instruction,
+        "temperature": temperature,
+        "max_output_tokens": max_output_tokens,
+        "response_mime_type": response_mime_type,
+        "response_schema": _sanitized_response_schema(response_schema),
+    }
+    if thinking_level is not None:
+        generation_options["thinking_level"] = thinking_level
     config = _generation_config(
-        system_instruction=system_instruction,
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-        response_mime_type=response_mime_type,
-        response_schema=_sanitized_response_schema(response_schema),
+        **generation_options,
     )
     factory = client_factory or _client_factory
     try:
@@ -218,7 +258,19 @@ def generate_gemini_content(
         )
         raise GeminiUpstreamError(message, status_code=status_code) from exc
 
+    token_usage = _token_usage(response)
+    finish_reason = _finish_reason(response)
     if not isinstance(text, str) or not text.strip():
-        raise GeminiUpstreamError("Gemini returned an empty response.")
-    result = GeminiGeneration(text=text.strip(), token_usage=_token_usage(response))
+        detail = f" finish_reason={finish_reason}" if finish_reason else ""
+        raise GeminiUpstreamError(
+            f"Gemini returned an empty response.{detail}",
+            raw_response=text if isinstance(text, str) else None,
+            token_usage=token_usage,
+            finish_reason=finish_reason,
+        )
+    result = GeminiGeneration(
+        text=text.strip(),
+        token_usage=token_usage,
+        finish_reason=finish_reason,
+    )
     return result if return_usage else result.text

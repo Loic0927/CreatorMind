@@ -154,6 +154,7 @@ def test_generation_options_and_token_usage_are_exposed_without_breaking_text_ca
     response = SimpleNamespace(
         text="Structured response",
         usage_metadata=SimpleNamespace(prompt_token_count=11, candidates_token_count=5, total_token_count=16),
+        candidates=[SimpleNamespace(finish_reason=SimpleNamespace(value="MAX_TOKENS"))],
     )
     calls = []
 
@@ -181,6 +182,7 @@ def test_generation_options_and_token_usage_are_exposed_without_breaking_text_ca
         max_output_tokens=80,
         response_mime_type="application/json",
         response_schema={"type": "object"},
+        thinking_level="low",
         timeout_ms=12_000,
         return_usage=True,
     )
@@ -192,14 +194,42 @@ def test_generation_options_and_token_usage_are_exposed_without_breaking_text_ca
         "candidates_token_count": 5,
         "total_token_count": 16,
     }
+    assert result.finish_reason == "MAX_TOKENS"
     assert received == {
         "system_instruction": "Follow the schema.",
         "temperature": 0.2,
         "max_output_tokens": 80,
         "response_mime_type": "application/json",
         "response_schema": {"type": "object"},
+        "thinking_level": "low",
     }
     assert calls == [{"model": "configured-model", "contents": "Return JSON", "config": config}]
+
+
+def test_empty_response_preserves_finish_reason_and_usage(monkeypatch):
+    response = SimpleNamespace(
+        text="",
+        usage_metadata=SimpleNamespace(thoughts_token_count=2048, total_token_count=2048),
+        candidates=[SimpleNamespace(finish_reason=SimpleNamespace(value="MAX_TOKENS"))],
+    )
+
+    class ConfigModels:
+        def generate_content(self, **_kwargs):
+            return response
+
+    monkeypatch.setattr(gemini, "_generation_config", lambda **_kwargs: object())
+    with pytest.raises(GeminiUpstreamError, match="finish_reason=MAX_TOKENS") as failure:
+        generate_gemini_content(
+            "Return JSON",
+            api_key="unit-test-key",
+            model_name="configured-model",
+            client_factory=lambda api_key, model_name: SimpleNamespace(models=ConfigModels()),
+            max_output_tokens=2048,
+            return_usage=True,
+        )
+
+    assert failure.value.finish_reason == "MAX_TOKENS"
+    assert failure.value.token_usage == {"thoughts_token_count": 2048, "total_token_count": 2048}
 
 
 def test_response_schema_sent_to_gemini_strips_additional_properties_recursively_without_mutating_caller(

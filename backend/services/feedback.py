@@ -33,7 +33,7 @@ from backend.storage.models import InsightTextCache
 from backend.storage.sql_models import AIGenerationLogRecord
 
 LOGGER = logging.getLogger("postbridge.feedback")
-PROMPT_VERSION = "summary-facts-media-v8"
+PROMPT_VERSION = "summary-facts-media-v9"
 MEDIA_FACT_ID = "media_content"
 MIN_PEERS = 6
 PERCENTILE_RANGE_AT = 15
@@ -87,7 +87,8 @@ FEEDBACK_RESPONSE_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 FEEDBACK_TEMPERATURE = 0.2
-FEEDBACK_MAX_OUTPUT_TOKENS = 500
+FEEDBACK_MAX_OUTPUT_TOKENS = 2048
+FEEDBACK_THINKING_LEVEL = "low"
 
 
 def _aware(value: datetime) -> datetime:
@@ -682,6 +683,7 @@ class GeminiFeedbackProvider:
             "system_instruction": FEEDBACK_SYSTEM_INSTRUCTION,
             "temperature": FEEDBACK_TEMPERATURE,
             "max_output_tokens": FEEDBACK_MAX_OUTPUT_TOKENS,
+            "thinking_level": FEEDBACK_THINKING_LEVEL,
             "response_mime_type": "application/json",
             # google-genai normalizes direct schema dictionaries in place.
             # Keep the reusable contract immutable across requests and retries.
@@ -695,25 +697,39 @@ class GeminiFeedbackProvider:
 
         last_error: Exception | None = None
         for attempt in range(2):
+            raw: str | None = None
+            token_usage: dict[str, Any] | None = None
+            finish_reason: str | None = None
             try:
                 generated = self.generator(prompt, **request)
                 if isinstance(generated, GeminiGeneration):
                     raw = generated.text
                     token_usage = generated.token_usage
+                    finish_reason = generated.finish_reason
                 else:
                     raw = generated
-                    token_usage = None
                 if not isinstance(raw, str):
                     raise GeminiUpstreamError("Gemini returned an invalid response.")
                 payload = _structured_payload(raw)
                 return FeedbackGeneration(payload=payload, token_usage=token_usage)
-            except (json.JSONDecodeError, GeminiConfigurationError, GeminiUpstreamError) as exc:
+            except json.JSONDecodeError as exc:
                 last_error = exc
-                if attempt == 0 and not isinstance(exc, GeminiConfigurationError):
+                if attempt == 0:
                     continue
-                if isinstance(exc, (GeminiConfigurationError, GeminiUpstreamError)):
-                    raise
-                raise GeminiUpstreamError("Feedback generation failed: Gemini returned invalid JSON.") from exc
+                detail = f" finish_reason={finish_reason}" if finish_reason else ""
+                raise GeminiUpstreamError(
+                    f"Feedback generation failed: Gemini returned invalid JSON.{detail}",
+                    raw_response=raw,
+                    token_usage=token_usage,
+                    finish_reason=finish_reason,
+                ) from exc
+            except GeminiConfigurationError:
+                raise
+            except GeminiUpstreamError as exc:
+                last_error = exc
+                if attempt == 0:
+                    continue
+                raise
         raise GeminiUpstreamError("Feedback generation failed.") from last_error
 
 
@@ -964,6 +980,13 @@ def generate_summary(
             error_detail = (
                 str(exc) if isinstance(exc, (GeminiConfigurationError, GeminiUpstreamError)) else type(exc).__name__
             )
+            raw_error_response = getattr(exc, "raw_response", None)
+            logged_response = (
+                f"{error_detail}\nRAW_RESPONSE={raw_error_response}" if raw_error_response else error_detail
+            )
+            logged_usage = getattr(exc, "token_usage", None)
+            if logged_usage is None:
+                logged_usage = token_usage
             _log(
                 tracked_post_id,
                 provider.name,
@@ -971,8 +994,8 @@ def generate_summary(
                 input_hash,
                 "error",
                 int((time.monotonic() - started) * 1000),
-                error_detail,
-                token_usage,
+                logged_response,
+                logged_usage,
             )
             LOGGER.warning("feedback_provider_fallback provider=%s reason=%s", provider.name, error_detail)
     if payload is None:

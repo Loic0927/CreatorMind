@@ -56,7 +56,9 @@ experiment; the prompt forbids values, causation, engagement bait, niche assumpt
 ## Reliability and audit
 
 Gemini calls use the maintained `google-genai` SDK with a system instruction, temperature, maximum output
-tokens, optional JSON response schema, and SDK timeout. If a provider/configuration error or output
-validation failure occurs, audience and suggestion caches keep their last known-good text. Summary falls
-back to a deterministic validated template. Persistent AI-generation logs retain bounded raw response
-text and token-usage metadata for 30 days.
+tokens, optional JSON response schema, and SDK timeout. Summary uses low thinking with a 2,048-token combined
+thinking/output budget so reasoning tokens cannot routinely exhaust the response before its structured JSON
+is complete. If a provider/configuration error or output validation failure occurs, audience and suggestion
+caches keep their last known-good text. Summary falls back to a deterministic validated template. Persistent
+AI-generation logs retain bounded raw response text, token-usage metadata, and the provider finish reason for
+30 days, including malformed structured responses used to diagnose truncation.
