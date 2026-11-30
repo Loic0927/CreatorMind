@@ -19,6 +19,7 @@ import { errorMessage, formatMetric, formatNumber, formatRate, metricLabel } fro
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
+import { parseSummary } from "@/lib/summary";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const staleMessage = "Couldn't update, showing earlier data";
@@ -223,6 +224,7 @@ export function AnalyzeTab({
   }
 
   const analysis = post?.analysis;
+  const summarySections = analysis?.summary ? parseSummary(analysis.summary) : null;
   return (
     <section className="mx-auto w-full max-w-[720px]">
       <div className="mb-5 flex items-center justify-between gap-3 md:mb-7">
@@ -284,7 +286,44 @@ export function AnalyzeTab({
           {analysis?.summary ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
+              {summarySections ? (
+                <div className="mt-3 space-y-3">
+                  <div className="rounded-xl bg-selected p-4">
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Diagnosis</p>
+                    <p className="mt-2 text-sm text-ink">{summarySections.diagnosis}</p>
+                  </div>
+                  <div className="rounded-xl bg-subtle p-4">
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Evidence</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
+                      {summarySections.evidence.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl bg-subtle p-4">
+                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Hypothesis</p>
+                      <p className="mt-2 text-sm text-ink">{summarySections.hypothesis}</p>
+                    </div>
+                    <div className="rounded-xl bg-subtle p-4">
+                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Experiment</p>
+                      <p className="mt-2 text-sm text-ink">{summarySections.experiment}</p>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl bg-subtle p-4">
+                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Measure</p>
+                      <p className="mt-2 text-sm text-ink">{summarySections.measure}</p>
+                    </div>
+                    <div className="rounded-xl bg-subtle p-4">
+                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Do not change</p>
+                      <p className="mt-2 text-sm text-ink">{summarySections.doNotChange}</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
+              )}
             </Card>
           ) : analysis?.summary_status === "pending" ? (
             <Card>

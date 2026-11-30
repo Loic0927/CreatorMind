@@ -16,6 +16,7 @@ const session = { accessToken: "token", expiresAt: "2099-01-01", user: { id: "us
 function postWithUnavailableComparison(
   reason: "too_early" | "too_few_posts",
   comparisonBasis: "same_age" | "lifetime",
+  analysisOverrides: Partial<NonNullable<TrackedPost["analysis"]>> = {},
 ): TrackedPost {
   return {
     tracking: { id: "tracked-post" },
@@ -36,6 +37,7 @@ function postWithUnavailableComparison(
       audience_comments: { state: "feature_off" },
       age_days: 1,
       media_format: "Image",
+      ...analysisOverrides,
     },
   };
 }
@@ -75,5 +77,45 @@ describe("AnalyzeTab", () => {
     render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it("shows a parsed summary in six labelled sections", async () => {
+    vi.mocked(getTrackedPost).mockResolvedValueOnce(
+      postWithUnavailableComparison("too_few_posts", "lifetime", {
+        summary:
+          "Diagnosis: Views are strong. Evidence: Views are strong. Comments are below the usual range. Hypothesis: A clear opening may attract viewers. Experiment: Keep the opening and ask one question. Measure: Compare comments on the next post. Do not change: Do not change multiple elements at once.",
+      }),
+    );
+
+    render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+
+    expect(await screen.findByText("Diagnosis")).toBeInTheDocument();
+    expect(screen.getByText("Evidence")).toBeInTheDocument();
+    expect(screen.getByText("Hypothesis")).toBeInTheDocument();
+    expect(screen.getByText("Experiment")).toBeInTheDocument();
+    expect(screen.getByText("Measure")).toBeInTheDocument();
+    expect(screen.getByText("Do not change")).toBeInTheDocument();
+  });
+
+  it("falls back to the original text when the summary cannot be parsed", async () => {
+    const summary = "This is a legacy summary without labelled sections.";
+    vi.mocked(getTrackedPost).mockResolvedValueOnce(
+      postWithUnavailableComparison("too_few_posts", "lifetime", { summary }),
+    );
+
+    render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+
+    expect(await screen.findByText(summary)).toBeInTheDocument();
+    expect(screen.queryByText("Diagnosis")).not.toBeInTheDocument();
+  });
+
+  it("keeps the pending summary message unchanged", async () => {
+    vi.mocked(getTrackedPost).mockResolvedValueOnce(
+      postWithUnavailableComparison("too_early", "same_age", { summary_status: "pending" }),
+    );
+
+    render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+
+    expect(await screen.findByText("Your summary is being prepared.")).toBeInTheDocument();
   });
 });
