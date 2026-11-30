@@ -86,3 +86,34 @@ def test_validator_rejects_numbers_not_present_in_fact_payload():
     payload["diagnosis"] = "Views were high at percentile 97."
     payload["evidence"][0]["statement"] = payload["diagnosis"]
     assert not feedback.validate_output(payload, facts)
+
+
+def test_validator_accepts_schema_labelled_action_and_check_language_from_gemini():
+    facts = [
+        {
+            "id": "interaction_shares",
+            "type": "interaction_signal",
+            "value": "lower",
+            "evidence": {"signal": "shares", "percentile": 7.1, "peer_count": 29},
+            "qualifies": True,
+        }
+    ]
+    payload = {
+        "diagnosis": "The share rate was lower than comparable peer posts.",
+        "evidence": [
+            {
+                "fact_id": "interaction_shares",
+                "statement": "Shares were in the lower range at percentile 7.1.",
+            }
+        ],
+        "hypothesis": "I hypothesize that direct narration may make the interaction easier to follow.",
+        "experiment": "Deliver the instructions using spoken voiceover instead of on-screen text.",
+        "measure": "Check whether the share percentile improves on the next comparable post.",
+        "do_not_change": "Maintain the core visual routine.",
+    }
+
+    assert feedback.validate_output(payload, facts)
+    rendered = feedback._render_output(payload)
+    assert "Hypothesis: I hypothesize" in rendered
+    assert "Experiment: Deliver" in rendered
+    assert "Measure: Check" in rendered

@@ -431,11 +431,16 @@ def test_validator_rejects_invented_numbers_causation_prediction_and_unknown_fac
     assert not feedback.validate_output(_payload(ids=["unknown"]), facts)
 
 
-def test_validator_requires_a_labelled_hypothesis_and_allows_specific_experiment_language():
+def test_validator_requires_explicit_hypothesis_language():
     facts = [
         {"id": "growth_stage", "type": "growth_stage", "value": "still_growing", "evidence": {}, "qualifies": True}
     ]
     assert feedback.validate_output(_payload("The visual choices could make the topic easier to follow."), facts)
+    hypothesized = _payload()
+    hypothesized["hypothesis"] = "I hypothesize that the presentation may affect how the topic is understood."
+    hypothesized["experiment"] = "Deliver the opening with a spoken explanation."
+    hypothesized["measure"] = "Check the cited signal on the next comparable post."
+    assert feedback.validate_output(hypothesized, facts)
     invalid = _payload()
     invalid["hypothesis"] = "The visual choices caused the result."
     assert not feedback.validate_output(invalid, facts)

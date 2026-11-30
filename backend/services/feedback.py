@@ -33,7 +33,7 @@ from backend.storage.models import InsightTextCache
 from backend.storage.sql_models import AIGenerationLogRecord
 
 LOGGER = logging.getLogger("postbridge.feedback")
-PROMPT_VERSION = "summary-facts-media-v9"
+PROMPT_VERSION = "summary-facts-media-v10"
 MEDIA_FACT_ID = "media_content"
 MIN_PEERS = 6
 PERCENTILE_RANGE_AT = 15
@@ -45,6 +45,7 @@ GROWTH_LEVELLED_OFF_DAILY_THRESHOLD = 0.02
 CAUSAL = re.compile(r"\b(because|due to|caused|thanks to|led to)\b", re.I)
 PREDICTIVE = re.compile(r"\b(will|going to|likely to|guarantee|boost)\b", re.I)
 NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?%?(?![A-Za-z])")
+HYPOTHESIS_LANGUAGE = re.compile(r"\b(hypothesis|hypotheses|hypothesiz(?:e|es|ed|ing))\b", re.I)
 
 FEEDBACK_SYSTEM_INSTRUCTION = (
     "You write concise, evidence-first social-media post reflections. Return only JSON matching the response schema. "
@@ -576,14 +577,19 @@ def _numbers_are_supplied(text: str, facts: list[dict[str, Any]]) -> bool:
 
 def _render_output(payload: dict[str, Any]) -> str:
     evidence = " ".join(item["statement"].strip() for item in payload["evidence"])
+
+    def labelled(label: str, value: str) -> str:
+        text = value.strip()
+        return text if re.match(rf"^{re.escape(label)}\s*:", text, re.I) else f"{label}: {text}"
+
     return " ".join(
         part
         for part in (
             f"Diagnosis: {payload['diagnosis'].strip()}",
             f"Evidence: {evidence}",
-            payload["hypothesis"].strip(),
-            payload["experiment"].strip(),
-            payload["measure"].strip(),
+            labelled("Hypothesis", payload["hypothesis"]),
+            labelled("Experiment", payload["experiment"]),
+            labelled("Measure", payload["measure"]),
             f"Do not change: {payload['do_not_change'].strip()}",
         )
         if part
@@ -626,11 +632,7 @@ def validate_output(payload: Any, facts: list[dict[str, Any]]) -> bool:
     )
     if CAUSAL.search(factual_text):
         return False
-    if not re.search(r"\b(hypothesis|hypotheses)\b", payload["hypothesis"], re.I):
-        return False
-    if not re.search(r"\b(experiment|change|test)\b", payload["experiment"], re.I):
-        return False
-    if not re.search(r"\b(measure|compare|judge|success|track)\b", payload["measure"], re.I):
+    if not HYPOTHESIS_LANGUAGE.search(payload["hypothesis"]):
         return False
     return True
 
