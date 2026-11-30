@@ -446,6 +446,51 @@ def test_validator_requires_explicit_hypothesis_language():
     assert not feedback.validate_output(invalid, facts)
 
 
+def test_validator_accepts_ordinal_percentiles_supplied_as_facts():
+    facts = [
+        {
+            "id": "interaction_comments",
+            "type": "interaction_signal",
+            "value": "higher",
+            "evidence": {"signal": "comments", "percentile": 96.4},
+            "qualifies": True,
+        },
+        {
+            "id": "interaction_shares",
+            "type": "interaction_signal",
+            "value": "lower",
+            "evidence": {"signal": "shares", "percentile": 7.1},
+            "qualifies": True,
+        },
+    ]
+    ordinal = _payload(
+        "Comments reached the 96.4th percentile compared to mature same-format peers.",
+        ids=["interaction_comments"],
+    )
+    assert feedback.validate_output(ordinal, facts)
+    shares = _payload("Shares fell to the 7.1th percentile among mature peers.", ids=["interaction_shares"])
+    assert feedback.validate_output(shares, facts)
+
+
+def test_validator_still_rejects_ordinals_not_supplied_by_facts():
+    facts = [
+        {
+            "id": "interaction_comments",
+            "type": "interaction_signal",
+            "value": "higher",
+            "evidence": {"signal": "comments", "percentile": 96.4},
+            "qualifies": True,
+        },
+    ]
+    # "96th" is not the supplied 96.4 and must not pass by matching the integer part.
+    assert not feedback.validate_output(
+        _payload("Comments reached the 96th percentile among mature peers.", ids=["interaction_comments"]), facts
+    )
+    assert not feedback.validate_output(
+        _payload("Comments reached the 97.0th percentile among mature peers.", ids=["interaction_comments"]), facts
+    )
+
+
 def test_provider_fallback_and_cache_signature_invalidation(monkeypatch):
     facts = [
         {"id": "growth_stage", "type": "growth_stage", "value": "still_growing", "evidence": {}, "qualifies": True}

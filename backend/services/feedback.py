@@ -44,7 +44,10 @@ GROWTH_SNAPSHOT_MINIMUM_SPACING = timedelta(hours=GROWTH_SNAPSHOT_MINIMUM_SPACIN
 GROWTH_LEVELLED_OFF_DAILY_THRESHOLD = 0.02
 CAUSAL = re.compile(r"\b(because|due to|caused|thanks to|led to)\b", re.I)
 PREDICTIVE = re.compile(r"\b(will|going to|likely to|guarantee|boost)\b", re.I)
-NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?%?(?![A-Za-z])")
+# Ordinal suffixes (e.g. "96.4th percentile") are part of the number token so the
+# supplied value is compared as a whole, not split into "96" and "4th".
+NUMBER = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?(?:%|st|nd|rd|th)?(?![A-Za-z])", re.IGNORECASE)
+NUMBER_SUFFIX = re.compile(r"(?:%|st|nd|rd|th)$", re.IGNORECASE)
 HYPOTHESIS_LANGUAGE = re.compile(r"\b(hypothesis|hypotheses|hypothesiz(?:e|es|ed|ing))\b", re.I)
 
 FEEDBACK_SYSTEM_INSTRUCTION = (
@@ -565,7 +568,7 @@ def _fact_numbers(facts: list[dict[str, Any]]) -> set[str]:
 def _numbers_are_supplied(text: str, facts: list[dict[str, Any]]) -> bool:
     allowed = {number for number in _fact_numbers(facts)}
     for match in NUMBER.findall(text):
-        token = match.rstrip("%")
+        token = NUMBER_SUFFIX.sub("", match)
         try:
             normalized = str(float(token)).rstrip("0").rstrip(".")
         except ValueError:

@@ -16,6 +16,12 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "PostBridge",
   description: "Create, analyze and track social content across web and mobile",
+  icons: {
+    icon: {
+      url: "/brand/logo.png",
+      type: "image/png",
+    },
+  },
 };
 
 export default function RootLayout({
