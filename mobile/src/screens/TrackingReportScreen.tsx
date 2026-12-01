@@ -10,6 +10,7 @@ import {
 } from "../services/api";
 import { MetricKey, NotComparableReason, RangeRow, TrackedPost } from "../types";
 import { colors } from "../theme/colors";
+import { parseSummary, SummarySections } from "../lib/summary";
 
 const labels: Record<MetricKey, string> = {
   views: "Views",
@@ -91,9 +92,18 @@ export function TrackingReportScreen({
   if (!post)
     return (
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Analyze</Text>
+        <View style={styles.platformNav}>
+          <Text style={styles.platformNavText}>Instagram</Text>
+        </View>
         {loading ? (
-          <ActivityIndicator color={colors.sky} />
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color={colors.sky} />
+            <Text style={styles.muted}>Loading tracked posts…</Text>
+          </View>
+        ) : posts.length === 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.muted}>Track an Instagram post first.</Text>
+          </View>
         ) : (
           posts.map((item) => (
             <Pressable
@@ -104,18 +114,18 @@ export function TrackingReportScreen({
               }}
               style={styles.card}
             >
-              <View style={styles.postChoice}>
-                {item.media.thumbnail_url || item.media.media_url ? (
-                  <Image
-                    source={{ uri: item.media.thumbnail_url || item.media.media_url }}
-                    style={styles.choiceImage}
-                  />
-                ) : (
-                  <View style={styles.choiceImage} />
-                )}
-                <Text numberOfLines={2} style={styles.choiceText}>
-                  {item.media.caption || "Instagram post"}
-                </Text>
+              {item.media.thumbnail_url || item.media.media_url ? (
+                <Image source={{ uri: item.media.thumbnail_url || item.media.media_url }} style={styles.choiceImage} />
+              ) : (
+                <View style={styles.choiceImage} />
+              )}
+              <Text numberOfLines={2} style={styles.choiceText}>
+                {item.media.caption || "Instagram post"}
+              </Text>
+              <View style={styles.choiceMetrics}>
+                <ChoiceMetric label="Likes" value={count(item.latest?.likes)} />
+                <ChoiceMetric label="Reach" value={count(item.latest?.reach)} />
+                <ChoiceMetric label="Engagement" value={rate(item.latest?.engagement_rate)} />
               </View>
             </Pressable>
           ))
@@ -123,6 +133,7 @@ export function TrackingReportScreen({
       </ScrollView>
     );
   const analysis = post.analysis;
+  const summarySections = analysis?.summary ? parseSummary(analysis.summary) : null;
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
@@ -169,7 +180,11 @@ export function TrackingReportScreen({
             </View>
             {analysis?.summary ? (
               <Card title="Summary">
-                <Text style={styles.body}>{analysis.summary}</Text>
+                {summarySections ? (
+                  <Summary section={summarySections} />
+                ) : (
+                  <Text style={styles.body}>{analysis.summary}</Text>
+                )}
               </Card>
             ) : analysis?.summary_status === "pending" ? (
               <Card title="Summary">
@@ -251,6 +266,50 @@ export function TrackingReportScreen({
     </>
   );
 }
+function ChoiceMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.choiceMetric}>
+      <Text style={styles.choiceMetricValue}>{value}</Text>
+      <Text style={styles.muted}>{label}</Text>
+    </View>
+  );
+}
+function Summary({ section }: { section: SummarySections }) {
+  return (
+    <View style={styles.summary}>
+      <SummaryBlock title="Diagnosis" value={section.diagnosis} diagnosis />
+      {section.evidence.length ? (
+        <View style={styles.summaryBlock}>
+          <Text style={styles.summaryLabel}>Evidence</Text>
+          <View style={styles.evidenceList}>
+            {section.evidence.map((item) => (
+              <View key={item} style={styles.evidenceRow}>
+                <Text style={styles.bullet}>•</Text>
+                <Text style={[styles.body, styles.evidenceText]}>{item}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <View style={styles.summaryRow}>
+        <SummaryBlock title="Hypothesis" value={section.hypothesis} />
+        <SummaryBlock title="Experiment" value={section.experiment} />
+      </View>
+      <View style={styles.summaryRow}>
+        <SummaryBlock title="Measure" value={section.measure} />
+        <SummaryBlock title="Do not change" value={section.doNotChange} />
+      </View>
+    </View>
+  );
+}
+function SummaryBlock({ title, value, diagnosis = false }: { title: string; value: string; diagnosis?: boolean }) {
+  return (
+    <View style={[styles.summaryBlock, !diagnosis && styles.summaryColumn, diagnosis && styles.diagnosisBlock]}>
+      <Text style={styles.summaryLabel}>{title}</Text>
+      <Text style={styles.body}>{value}</Text>
+    </View>
+  );
+}
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <View style={styles.card}>
@@ -318,6 +377,17 @@ function Range({ row }: { row: RangeRow }) {
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32, gap: 14, backgroundColor: colors.canvas },
+  platformNav: { minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "flex-start" },
+  platformNavText: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primary,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "900",
+  },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   title: { fontSize: 30, lineHeight: 40, fontWeight: "900", color: colors.ink },
   back: {
@@ -339,6 +409,15 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  loadingCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+    padding: 16,
+    gap: 12,
+    alignItems: "center",
+  },
   hero: { flexDirection: "row", gap: 12 },
   cover: { width: 86, height: 86, borderRadius: 12, backgroundColor: colors.lineStrong },
   heroText: { flex: 1 },
@@ -352,6 +431,22 @@ const styles = StyleSheet.create({
   section: { fontSize: 20, fontWeight: "900", color: colors.ink },
   cardBody: { gap: 12 },
   body: { color: colors.ink, lineHeight: 21 },
+  summary: { gap: 12 },
+  summaryRow: { flexDirection: "row", gap: 12, alignItems: "stretch" },
+  summaryColumn: { flex: 1 },
+  summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
+  diagnosisBlock: { backgroundColor: colors.selected },
+  summaryLabel: {
+    color: colors.primary,
+    fontSize: 11,
+    letterSpacing: 0.7,
+    fontWeight: "900",
+    textTransform: "uppercase",
+  },
+  evidenceList: { gap: 4 },
+  evidenceRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  bullet: { color: colors.ink, lineHeight: 21 },
+  evidenceText: { flex: 1 },
   findings: { gap: 14 },
   finding: { flex: 1 },
   eyebrow: { fontSize: 11, letterSpacing: 0.7, fontWeight: "900" },
@@ -375,9 +470,11 @@ const styles = StyleSheet.create({
   },
   rangeValue: { width: 88, textAlign: "right", color: colors.muted, fontSize: 12 },
   error: { color: colors.danger },
-  postChoice: { flexDirection: "row", alignItems: "center", gap: 12 },
-  choiceImage: { width: 64, height: 64, borderRadius: 12, backgroundColor: colors.lineStrong },
-  choiceText: { flex: 1, fontWeight: "800", color: colors.ink },
+  choiceImage: { width: "100%", aspectRatio: 16 / 9, borderRadius: 14, backgroundColor: colors.selected },
+  choiceText: { fontWeight: "800", color: colors.ink },
+  choiceMetrics: { flexDirection: "row", gap: 8, paddingTop: 4 },
+  choiceMetric: { flex: 1 },
+  choiceMetricValue: { color: colors.ink, fontWeight: "900", fontSize: 15 },
   aiButton: {
     alignSelf: "flex-start",
     minHeight: 42,

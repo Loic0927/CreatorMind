@@ -26,7 +26,8 @@ describe("SettingsScreen", () => {
       />,
     );
 
-    expect(await view.findByText("Connected accounts")).toBeTruthy();
+    expect(await view.findByText("Signed in as")).toBeTruthy();
+    expect(view.getByText("Instagram connection")).toBeTruthy();
     expect(view.queryByText("AI processing")).toBeNull();
     expect(view.getByRole("link", { name: "Privacy" })).toBeTruthy();
     expect(view.getByRole("link", { name: "Terms" })).toBeTruthy();

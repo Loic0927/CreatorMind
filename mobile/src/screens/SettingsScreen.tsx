@@ -48,21 +48,17 @@ export function SettingsScreen({
     }
   };
   const confirmDisconnect = () =>
-    Alert.alert(
-      "Disconnect Instagram?",
-      "Instagram Insights will stop updating. Your PostBridge account and historical snapshots will be kept.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Disconnect",
-          style: "destructive",
-          onPress: async () => {
-            await disconnectInstagram(accessToken);
-            await load();
-          },
+    Alert.alert("Log out of Instagram?", "PostBridge will stop tracking this connection until you connect it again.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Log out",
+        style: "destructive",
+        onPress: async () => {
+          await disconnectInstagram(accessToken);
+          await load();
         },
-      ],
-    );
+      },
+    ]);
   const confirmDelete = () =>
     Alert.alert(
       "Delete PostBridge account?",
@@ -90,13 +86,18 @@ export function SettingsScreen({
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.title}>Settings</Text>
-      <Text style={styles.sectionTitle}>Account</Text>
       <View style={styles.card}>
+        <Text style={styles.eyebrow}>Signed in as</Text>
         <Text style={styles.email}>{email}</Text>
-        <Button label="Log out" onPress={onLogout} secondary />
-        <Button label="Delete account" onPress={confirmDelete} secondary />
+        <View style={styles.accountActions}>
+          <View style={styles.accountAction}>
+            <Button label="Log out" onPress={onLogout} secondary />
+          </View>
+          <View style={styles.accountAction}>
+            <Button label="Delete account" onPress={confirmDelete} secondary />
+          </View>
+        </View>
       </View>
-      <Text style={styles.sectionTitle}>Connected accounts</Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <InstagramAccountCard
         connection={connection}
@@ -119,7 +120,6 @@ export function SettingsScreen({
 const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 32, gap: 14 },
   title: { fontSize: 30, lineHeight: 36, fontWeight: "800", color: colors.ink },
-  sectionTitle: { fontWeight: "800", fontSize: 18, color: colors.ink },
   card: {
     padding: 18,
     borderRadius: 18,
@@ -128,7 +128,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.line,
   },
-  email: { fontWeight: "700", color: colors.ink },
+  eyebrow: { color: colors.muted, fontSize: 12, fontWeight: "800", letterSpacing: 0.8, textTransform: "uppercase" },
+  email: { fontWeight: "900", color: colors.ink, fontSize: 17 },
+  accountActions: { flexDirection: "row", gap: 12, marginTop: 8 },
+  accountAction: { flex: 1 },
   error: { color: colors.danger },
   legalLinks: { flexDirection: "row", justifyContent: "center", gap: 9, paddingTop: 8 },
   link: { color: colors.primary, fontSize: 13, fontWeight: "800", textDecorationLine: "underline" },

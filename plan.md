@@ -1,6 +1,6 @@
 # PostBridge product plan
 
-Last updated: 2026-11-23
+Last updated: 2026-12-01
 Owner: PostBridge  
 Purpose: Track the work required to turn the current Instagram MVP into a multi-platform post creation, publishing, and per-post performance analysis product.
 
@@ -11,6 +11,15 @@ Purpose: Track the work required to turn the current Instagram MVP into a multi-
 - Product copy, defaults, workflows, data contracts, analysis, and recommendations must be designed from the perspective of the broad range of social media creators and content categories the app serves.
 - Account Context is the per-user customization boundary. Personal creator details may influence that creator's opted-in generation or analysis, but must never become application-wide behavior or affect other users.
 - UI headings should stand on their own without explanatory subtitles unless a subtitle is explicitly requested or is necessary to prevent user error.
+
+## Mobile development setup (Expo)
+
+- Prerequisites: install Node and EAS CLI, sign in to an Expo account, and work from the `mobile` directory. The mobile project uses Expo SDK 57.
+- Development build: run `eas build --profile development --platform android`, then install the generated APK on the phone.
+- Start Metro: run `cd mobile`, followed by `npx expo start --lan`. Keep Metro running and connect the phone and computer to the same Wi-Fi network. If the phone cannot connect over LAN, connect it over USB and run `adb reverse tcp:8081 tcp:8081`.
+- Important limitation: this project includes `expo-dev-client`, so it cannot be opened with Expo Go. Scanning the QR code with Expo Go causes a red `[runtime not ready] Cannot find native module 'ExpoImageManipulator'` screen. Scan it from the installed development build instead.
+- Standalone test build: run `eas build --profile preview --platform android` for an APK that includes the JavaScript bundle and does not need a computer or Metro connection.
+- Rebuild the development build after adding or upgrading a native package or changing `app.json`. Reloading the existing app is not sufficient for native changes.
 
 ## Status legend
 

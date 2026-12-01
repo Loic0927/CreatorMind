@@ -12,6 +12,13 @@ const sortName = (key: SortKey) => (key === "engagement_rate" ? "Engagement" : k
 const sortOptions = sortKeys.map((value) => ({ value, label: sortName(value) }));
 const number = (value?: number | null) => (value == null ? "–" : value.toLocaleString());
 const rate = (value?: number | null) => (value == null ? "–" : `${value.toFixed(1)}%`);
+const shortDate = (value: string) => new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const staleMessage = "Couldn't update, showing earlier data";
+const reconnectMessage = "Reconnect Instagram to update.";
+const cellValue = (post: PerformancePost, key: SortKey) => {
+  if (key === "newest") return shortDate(post.published_at);
+  return key === "engagement_rate" ? rate(post.metrics[key]) : number(post.metrics[key]);
+};
 
 export function InsightsScreen({
   accessToken,
@@ -25,7 +32,7 @@ export function InsightsScreen({
   const [data, setData] = useState<AccountInsightsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [sort, setSort] = useState<SortKey>("views");
+  const [sort, setSort] = useState<SortKey>("newest");
   const [showAll, setShowAll] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [cooldowns, setCooldowns] = useState<Record<string, boolean>>({});
@@ -93,9 +100,15 @@ export function InsightsScreen({
   if (loading && !data)
     return (
       <>
-        <View style={styles.state}>
-          <ActivityIndicator color={colors.sky} />
-        </View>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.platformNav}>
+            <Text style={styles.platformNavText}>Instagram</Text>
+          </View>
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color={colors.sky} />
+            <Text style={styles.muted}>Preparing your insights</Text>
+          </View>
+        </ScrollView>
         <AiConsentModal
           visible={consentModalVisible}
           busy={savingConsent}
@@ -104,13 +117,22 @@ export function InsightsScreen({
         />
       </>
     );
+  const notice =
+    error ||
+    (data?.sync_status === "failed"
+      ? staleMessage
+      : data?.sync_status === "reconnect_required"
+        ? reconnectMessage
+        : "");
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Insights</Text>
-        {error ? (
+        <View style={styles.platformNav}>
+          <Text style={styles.platformNavText}>Instagram</Text>
+        </View>
+        {notice ? (
           <View>
-            <Text style={styles.error}>{error}</Text>
+            <Text style={styles.error}>{notice}</Text>
             {data?.sync_status === "reconnect_required" ? (
               <Pressable onPress={onConnect} style={styles.textButton}>
                 <Text style={styles.link}>Reconnect Instagram</Text>
@@ -133,7 +155,7 @@ export function InsightsScreen({
                     <Text style={styles.highlightValue}>
                       {item.metric === "engagement_rate" ? rate(item.value) : number(item.value)}
                     </Text>
-                    <Text style={styles.muted}>{new Date(item.published_at).toLocaleDateString()}</Text>
+                    <Text style={styles.muted}>{shortDate(item.published_at)}</Text>
                   </View>
                 </View>
               </Pressable>
@@ -175,6 +197,7 @@ export function InsightsScreen({
             <PostRow
               key={post.tracked_post_id}
               post={post}
+              sort={sort}
               onOpen={() => onOpen(post.tracked_post_id)}
               onRefresh={() => void refresh(post)}
               refreshing={refreshing === post.tracked_post_id}
@@ -199,12 +222,14 @@ export function InsightsScreen({
 }
 function PostRow({
   post,
+  sort,
   onOpen,
   onRefresh,
   refreshing,
   cooldown,
 }: {
   post: PerformancePost;
+  sort: SortKey;
   onOpen: () => void;
   onRefresh: () => void;
   refreshing: boolean;
@@ -213,39 +238,44 @@ function PostRow({
   return (
     <Pressable onPress={onOpen} style={styles.postRow}>
       <Text style={styles.rank}>{post.rank ? `#${post.rank}` : "–"}</Text>
-      {post.thumbnail_url ? (
-        <Image source={{ uri: post.thumbnail_url }} style={styles.postImage} />
-      ) : (
-        <View style={styles.postImage} />
-      )}
       <View style={styles.postMain}>
-        <View style={styles.dateRow}>
-          <Text style={styles.date}>{new Date(post.published_at).toLocaleDateString()}</Text>
-          {post.needs_refresh ? (
-            <Pressable
-              disabled={refreshing || cooldown}
-              onPress={(event) => {
-                event.stopPropagation();
-                onRefresh();
-              }}
-              style={styles.textButton}
-            >
-              <Text style={styles.link}>{refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh"}</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        {post.thumbnail_url ? (
+          <Image source={{ uri: post.thumbnail_url }} style={styles.postImage} />
+        ) : (
+          <View style={styles.postImage} />
+        )}
+        {post.needs_refresh ? (
+          <Pressable
+            disabled={refreshing || cooldown}
+            onPress={(event) => {
+              event.stopPropagation();
+              onRefresh();
+            }}
+            style={styles.textButton}
+          >
+            <Text style={styles.link}>{refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh"}</Text>
+          </Pressable>
+        ) : null}
       </View>
-      <View style={styles.postMetrics}>
-        <Text style={styles.metricValue}>{number(post.metrics.views)}</Text>
-        <Text style={styles.muted}>{rate(post.metrics.engagement_rate)}</Text>
-      </View>
+      <Text accessibilityLabel={`${sortName(sort)}: ${cellValue(post, sort)}`} style={styles.metricValue}>
+        {cellValue(post, sort)}
+      </Text>
     </Pressable>
   );
 }
 const styles = StyleSheet.create({
-  state: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.canvas },
   content: { padding: 16, paddingBottom: 32, gap: 14, backgroundColor: colors.canvas },
-  title: { fontSize: 30, lineHeight: 40, fontWeight: "900", color: colors.ink },
+  platformNav: { minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "flex-start" },
+  platformNavText: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primary,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "900",
+  },
   card: {
     padding: 16,
     borderRadius: 16,
@@ -253,6 +283,15 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     backgroundColor: colors.surface,
     gap: 14,
+  },
+  loadingCard: {
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+    gap: 12,
+    alignItems: "center",
   },
   highlights: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   highlight: {
@@ -288,14 +327,11 @@ const styles = StyleSheet.create({
     borderTopColor: colors.line,
   },
   rank: { width: 28, fontWeight: "900", color: colors.ink },
-  postImage: { width: 54, height: 54, borderRadius: 11, backgroundColor: colors.lineStrong },
-  postMain: { flex: 1 },
-  dateRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  date: { fontWeight: "800", color: colors.ink },
+  postImage: { width: 56, height: 56, borderRadius: 12, backgroundColor: colors.lineStrong },
+  postMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
   textButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },
   link: { color: colors.primary, fontSize: 13, fontWeight: "700" },
-  postMetrics: { width: 72, alignItems: "flex-end" },
-  metricValue: { color: colors.ink, fontWeight: "900" },
+  metricValue: { width: 72, color: colors.ink, fontWeight: "900", textAlign: "right" },
   showAll: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   error: { color: colors.muted, fontSize: 13 },
   aiButton: {

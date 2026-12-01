@@ -12,6 +12,7 @@ jest.mock("../services/api", () => ({
 function postWithUnavailableComparison(
   reason: "too_early" | "too_few_posts",
   comparisonBasis: "same_age" | "lifetime",
+  analysisOverrides: Partial<NonNullable<TrackedPost["analysis"]>> = {},
 ): TrackedPost {
   return {
     tracking: { id: "tracked-post" },
@@ -34,6 +35,7 @@ function postWithUnavailableComparison(
       audience_comments: { state: "feature_off" },
       age_days: 1,
       media_format: "Image",
+      ...analysisOverrides,
     },
   };
 }
@@ -49,5 +51,42 @@ describe("TrackingReportScreen", () => {
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
 
     await waitFor(() => expect(view.getByText(message)).toBeTruthy());
+  });
+
+  it("shows a parsed summary in six labelled sections", async () => {
+    const post = postWithUnavailableComparison("too_few_posts", "lifetime", {
+      summary:
+        "Diagnosis: Views are strong. Evidence: Comments are below the usual range. Hypothesis: A clear opening may attract viewers. Experiment: Keep the opening and ask one question. Measure: Compare comments on the next post. Do not change: Keep the topic stable.",
+    });
+    jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+
+    await waitFor(() => expect(view.getByText("Diagnosis")).toBeTruthy());
+    expect(view.getByText("Evidence")).toBeTruthy();
+    expect(view.getByText("Hypothesis")).toBeTruthy();
+    expect(view.getByText("Experiment")).toBeTruthy();
+    expect(view.getByText("Measure")).toBeTruthy();
+    expect(view.getByText("Do not change")).toBeTruthy();
+  });
+
+  it("falls back to the original text when the summary cannot be parsed", async () => {
+    const summary = "This is a legacy summary without labelled sections.";
+    const post = postWithUnavailableComparison("too_few_posts", "lifetime", { summary });
+    jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+
+    await waitFor(() => expect(view.getByText(summary)).toBeTruthy());
+    expect(view.queryByText("Diagnosis")).toBeNull();
+  });
+
+  it("keeps the pending summary message unchanged", async () => {
+    const post = postWithUnavailableComparison("too_early", "same_age", { summary_status: "pending" });
+    jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+
+    await waitFor(() => expect(view.getByText("Your summary is being prepared.")).toBeTruthy());
   });
 });
