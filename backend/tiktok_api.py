@@ -59,6 +59,13 @@ def _repository_error() -> HTTPException:
 
 
 _TIKTOK_ANALYSIS_METRICS = ("views", "likes", "engagement_rate", "shares", "comments")
+_TIKTOK_METRIC_LABELS = {
+    "views": "Views",
+    "likes": "Likes",
+    "engagement_rate": "Engagement rate",
+    "shares": "Shares",
+    "comments": "Comments",
+}
 
 
 def _tiktok_analysis(selected: dict, items: list[dict]) -> dict:
@@ -104,6 +111,14 @@ def _tiktok_analysis(selected: dict, items: list[dict]) -> dict:
     if view_range:
         comparison = {"above": "above", "below": "below", "inside": "within"}[view_range["status"]]
         summary += f" Its views are {comparison} the usual range across your other tracked TikTok posts."
+    # Views are described above; list the other metrics so the summary agrees with the Stands out / Weaker cards.
+    other_ranges = [row for row in ranges if row["metric"] != "views"]
+    above = [_TIKTOK_METRIC_LABELS[row["metric"]] for row in other_ranges if row["status"] == "above"]
+    below = [_TIKTOK_METRIC_LABELS[row["metric"]] for row in other_ranges if row["status"] == "below"]
+    if above:
+        summary += f" Also above the usual range: {', '.join(above)}."
+    if below:
+        summary += f" Below the usual range: {', '.join(below)}."
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:

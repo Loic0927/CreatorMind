@@ -174,6 +174,27 @@ def test_tiktok_analysis_compares_official_metrics():
     assert "300 views" in analysis["summary"]
 
 
+def test_tiktok_summary_lists_weaker_and_other_stand_out_metrics():
+    selected = {
+        "id": "selected",
+        "views": 300,
+        "likes": 30,
+        "comments": 4,
+        "shares": 6,
+        "engagement_rate": 10.0,
+        "published_at": datetime.now(UTC),
+    }
+    peers = [
+        {"id": "one", "views": 100, "likes": 10, "comments": 2, "shares": 2, "engagement_rate": 14.0},
+        {"id": "two", "views": 200, "likes": 20, "comments": 3, "shares": 3, "engagement_rate": 13.0},
+    ]
+
+    analysis = tiktok_api._tiktok_analysis(selected, [selected, *peers])
+
+    assert "Also above the usual range: Likes, Shares, Comments." in analysis["summary"]
+    assert "Below the usual range: Engagement rate." in analysis["summary"]
+
+
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):
     state = tiktok.create_oauth_state("user-1")
     monkeypatch.setattr(
