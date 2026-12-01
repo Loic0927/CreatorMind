@@ -1,4 +1,4 @@
-import { Image, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { TikTokConnection } from "../types";
 import { Button } from "./ui";
 import { colors } from "../theme/colors";
@@ -6,12 +6,10 @@ import { colors } from "../theme/colors";
 export function TikTokAccountCard({
   connection,
   onConnect,
-  onRefresh,
   onDisconnect,
 }: {
   connection: TikTokConnection;
   onConnect: () => void;
-  onRefresh: () => void;
   onDisconnect: () => void;
 }) {
   if (!connection.connected) {
@@ -33,17 +31,13 @@ export function TikTokAccountCard({
   return (
     <View style={styles.card}>
       <Text style={styles.eyebrow}>TikTok connection</Text>
-      <View style={styles.row}>
-        {connection.avatar_url ? <Image source={{ uri: connection.avatar_url }} style={styles.avatar} /> : null}
-        <View style={styles.accountText}>
-          <Text numberOfLines={1} style={styles.name}>
-            @{connection.display_name || "TikTok account"}
-          </Text>
-          <Text style={styles.helper}>{connection.status || "Connected"}</Text>
-        </View>
-      </View>
-      <Button label="Refresh connection" onPress={onRefresh} secondary />
-      <Button label="Disconnect" onPress={onDisconnect} secondary />
+      <Text numberOfLines={1} style={styles.name}>
+        @{connection.display_name || "TikTok account"}
+      </Text>
+      {connection.updated_at ? (
+        <Text style={styles.helper}>Last synced {new Date(connection.updated_at).toLocaleString()}</Text>
+      ) : null}
+      <Button label="Log out" onPress={onDisconnect} secondary />
     </View>
   );
 }
@@ -57,10 +51,7 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     gap: 12,
   },
-  row: { flexDirection: "row", alignItems: "center", gap: 10 },
-  accountText: { flex: 1 },
   eyebrow: { color: colors.muted, fontSize: 12, fontWeight: "800", letterSpacing: 0.8, textTransform: "uppercase" },
-  avatar: { width: 42, height: 42, borderRadius: 21 },
   name: { fontWeight: "900", color: colors.ink, fontSize: 18 },
   helper: { color: colors.muted, fontSize: 12, lineHeight: 18 },
 });

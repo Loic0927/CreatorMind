@@ -64,8 +64,12 @@ export const refreshTikTokTrackedPost = (token: string, id: string) =>
   request<TikTokTrackedPost>(`/api/tiktok/tracked/${encodeURIComponent(id)}/refresh`, token, { method: "POST" });
 export const disconnectTikTok = (token: string) =>
   request<{ disconnected: boolean }>("/api/tiktok/connection", token, { method: "DELETE" });
+export const deleteTikTokTrackedPost = (token: string, id: string) =>
+  request<{ stopped: boolean }>(`/api/tiktok/tracked/${encodeURIComponent(id)}`, token, { method: "DELETE" });
 export const trackPost = (token: string, mediaId: string) =>
   request<{ id: string }>("/tracked-posts", token, { method: "POST", body: JSON.stringify({ media_id: mediaId }) });
+export const deleteTrackedPost = (token: string, id: string) =>
+  request<{ stopped: boolean }>(`/tracked-posts/${encodeURIComponent(id)}`, token, { method: "DELETE" });
 export const refreshTrackedPost = (token: string, id: string): Promise<TrackedPost> =>
   request<TrackedPost>(`/tracked-posts/${encodeURIComponent(id)}/refresh`, token, { method: "POST" });
 export const getAccountInsights = (token: string) => request<AccountInsightsData>("/insights/account", token);

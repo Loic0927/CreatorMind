@@ -9,7 +9,7 @@ import { Button } from "../components/ui";
 import { getAIProcessingConsent, grantAIProcessingConsent, publishPost } from "../services/api";
 import { CaptionGenerationError, generateCaption } from "../services/caption";
 import { CAPTION_MODE } from "../config/environment";
-import { Draft, InstagramConnection, MediaMimeType } from "../types";
+import { Draft, InstagramConnection, MediaMimeType, SocialPlatform } from "../types";
 import { colors } from "../theme/colors";
 
 const GOALS = [
@@ -21,6 +21,8 @@ const GOALS = [
   "Other",
 ];
 const GOAL_OPTIONS = GOALS.map((value) => ({ value, label: value }));
+const PLATFORMS: SocialPlatform[] = ["Instagram", "Twitter", "Facebook", "Threads", "YouTube"];
+const PLATFORM_OPTIONS = PLATFORMS.map((value) => ({ value, label: value }));
 const HASHTAG_OPTIONS = Array.from({ length: 11 }, (_, value) => ({ value: String(value), label: String(value) }));
 const SUPPORTED_VIDEO_TYPES: MediaMimeType[] = ["video/mp4", "video/quicktime"];
 const MAX_MEDIA_BYTES = 7 * 1024 * 1024;
@@ -126,8 +128,8 @@ export function CreateScreen({ draft, setDraft, connection, accessToken }: Props
         {
           information: draft.information,
           goal: draft.goal === "Other" ? draft.otherGoal.trim() : draft.goal,
-          platform: "Instagram",
-          platforms: ["Instagram"],
+          platform: draft.platforms[0] ?? "Instagram",
+          platforms: draft.platforms,
           hashtag_count: draft.hashtagCount,
           use_account_context: draft.useAccountContext,
           media:
@@ -141,7 +143,7 @@ export function CreateScreen({ draft, setDraft, connection, accessToken }: Props
         },
         accessToken,
       );
-      setDraft({ ...draft, ...result, platform: "Instagram", platforms: ["Instagram"], hasResults: true });
+      setDraft({ ...draft, ...result, hasResults: true });
       setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 100);
     } catch (error) {
       if (error instanceof CaptionGenerationError && error.code === "consent_required") {
@@ -156,6 +158,7 @@ export function CreateScreen({ draft, setDraft, connection, accessToken }: Props
 
   const create = async () => {
     if (!draft.information.trim() && !draft.imageData) return Alert.alert("Add information or choose media");
+    if (!draft.platforms.length) return Alert.alert("Choose at least one social platform");
     if (!draft.goal || (draft.goal === "Other" && !draft.otherGoal.trim())) return Alert.alert("Choose a goal");
     if (CAPTION_MODE === "api") {
       try {
@@ -233,14 +236,22 @@ export function CreateScreen({ draft, setDraft, connection, accessToken }: Props
         <Text style={styles.title}>Create post</Text>
 
         <View style={styles.card}>
-          <View style={styles.field}>
-            <Text style={styles.label}>Social platform</Text>
-            <View style={styles.platformField}>
-              <View style={styles.platformChip}>
-                <Text style={styles.platformText}>Instagram</Text>
-              </View>
-            </View>
-          </View>
+          <UnifiedPicker
+            label="Social platforms"
+            options={PLATFORM_OPTIONS}
+            values={draft.platforms}
+            onValuesChange={(platforms) => {
+              const selected = platforms as SocialPlatform[];
+              setDraft({
+                ...draft,
+                platform: selected[0] ?? "Instagram",
+                platforms: selected,
+                hasResults: false,
+              });
+            }}
+            multiple
+            placeholder="Choose platforms"
+          />
 
           <View style={styles.field}>
             <Text style={styles.label}>Content</Text>
@@ -437,23 +448,6 @@ const styles = StyleSheet.create({
   },
   field: { gap: 8 },
   label: { fontSize: 15, fontWeight: "800", color: colors.ink },
-  platformField: {
-    minHeight: 48,
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    backgroundColor: colors.field,
-  },
-  platformChip: {
-    alignSelf: "flex-start",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: colors.selected,
-  },
-  platformText: { color: colors.selectedInk, fontSize: 13, fontWeight: "700" },
   choose: {
     minHeight: 150,
     padding: 20,

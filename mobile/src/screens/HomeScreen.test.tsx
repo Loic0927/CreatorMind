@@ -1,5 +1,14 @@
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import { getConnection, getTikTokConnection, getTikTokTrackedPosts, getTrackedPosts } from "../services/api";
+import { Alert } from "react-native";
+import {
+  deleteTikTokTrackedPost,
+  getConnection,
+  getInstagramMedia,
+  getTikTokConnection,
+  getTikTokMedia,
+  getTikTokTrackedPosts,
+  getTrackedPosts,
+} from "../services/api";
 import { TrackedPost } from "../types";
 import { HomeScreen } from "./HomeScreen";
 
@@ -8,6 +17,8 @@ jest.mock("react-native-safe-area-context", () => ({
 }));
 jest.mock("../services/api", () => ({
   connectInstagram: jest.fn(),
+  deleteTikTokTrackedPost: jest.fn(),
+  deleteTrackedPost: jest.fn(),
   getConnection: jest.fn(),
   getInstagramMedia: jest.fn(),
   getTikTokConnection: jest.fn(),
@@ -53,9 +64,73 @@ describe("HomeScreen platform switching", () => {
     await waitFor(() => expect(view.getByLabelText("Instagram item")).toBeTruthy());
     expect(view.queryByText("TikTok item")).toBeNull();
 
-    fireEvent.press(view.getByRole("tab", { name: "TikTok" }));
+    await fireEvent.press(view.getByRole("tab", { name: "TikTok" }));
 
-    expect(await view.findByText("TikTok item")).toBeTruthy();
+    expect(await view.findByLabelText("TikTok item")).toBeTruthy();
+    expect(view.getByLabelText("Remove tracked TikTok post")).toBeTruthy();
+    expect(view.queryByText("Views")).toBeNull();
     expect(view.queryByLabelText("Instagram item")).toBeNull();
+  });
+
+  it("switches platform inside Add a post and keeps media cards compact", async () => {
+    jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTrackedPosts).mockResolvedValue({ items: [] });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTikTokTrackedPosts).mockResolvedValue({ items: [] });
+    jest.mocked(getInstagramMedia).mockResolvedValue({
+      status: "connected",
+      items: [
+        {
+          id: "instagram-available",
+          caption: "Instagram available",
+          published_at: "2026-11-01T00:00:00Z",
+        },
+      ],
+    });
+    jest.mocked(getTikTokMedia).mockResolvedValue({
+      items: [{ id: "tiktok-available", caption: "TikTok available" }],
+    });
+
+    const view = await render(<HomeScreen accessToken="token" onOpen={jest.fn()} onOpenTikTok={jest.fn()} />);
+
+    await view.findByText("Add a post");
+    await fireEvent.press(view.getByText("Add a post"));
+    expect(await view.findByLabelText("Track Instagram available")).toBeTruthy();
+
+    const tikTokTabs = view.getAllByRole("tab", { name: "TikTok" });
+    await fireEvent.press(tikTokTabs[tikTokTabs.length - 1]);
+
+    const tikTokChoice = await view.findByLabelText("Track TikTok available");
+    expect(getTikTokMedia).toHaveBeenCalledWith("token");
+    expect(tikTokChoice).toHaveStyle({ width: 132, alignSelf: "flex-start" });
+  });
+
+  it("removes a tracked TikTok from the same grid control used by Instagram", async () => {
+    jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTrackedPosts).mockResolvedValue({ items: [] });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTikTokTrackedPosts).mockResolvedValue({
+      items: [
+        {
+          id: "tiktok-tracked",
+          video_id: "video",
+          caption: "TikTok removable",
+          created_at: "2026-11-02T00:00:00Z",
+        },
+      ],
+    });
+    jest.mocked(deleteTikTokTrackedPost).mockResolvedValue({ stopped: true });
+    const alert = jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => {
+      void buttons?.[1]?.onPress?.();
+    });
+    const view = await render(<HomeScreen accessToken="token" onOpen={jest.fn()} onOpenTikTok={jest.fn()} />);
+
+    await view.findByText("No tracked Instagram posts yet.");
+    await fireEvent.press(view.getByRole("tab", { name: "TikTok" }));
+    await fireEvent.press(view.getByLabelText("Remove tracked TikTok post"));
+
+    await waitFor(() => expect(deleteTikTokTrackedPost).toHaveBeenCalledWith("token", "tiktok-tracked"));
+    expect(view.queryByLabelText("TikTok removable")).toBeNull();
+    alert.mockRestore();
   });
 });

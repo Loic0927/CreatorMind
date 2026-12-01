@@ -78,23 +78,15 @@ export function SettingsScreen({
       "Connect TikTok on the web",
       "The TikTok callback currently returns to PostBridge web Settings, so it cannot complete inside the mobile app.",
     );
-  const refreshTikTokConnection = async () => {
-    try {
-      setTikTokConnection(await getTikTokConnection(accessToken));
-      setError("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not refresh TikTok connection.");
-    }
-  };
   const confirmTikTokDisconnect = () =>
-    Alert.alert("Disconnect TikTok?", "PostBridge will stop using this connection until you connect it again.", [
+    Alert.alert("Log out of TikTok?", "PostBridge will stop using this connection until you connect it again.", [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Disconnect",
+        text: "Log out",
         style: "destructive",
         onPress: async () => {
           await disconnectTikTok(accessToken);
-          await refreshTikTokConnection();
+          await load();
         },
       },
     ]);
@@ -147,7 +139,6 @@ export function SettingsScreen({
       <TikTokAccountCard
         connection={tikTokConnection}
         onConnect={explainTikTokConnect}
-        onRefresh={() => void refreshTikTokConnection()}
         onDisconnect={confirmTikTokDisconnect}
       />
       <View style={styles.legalLinks}>

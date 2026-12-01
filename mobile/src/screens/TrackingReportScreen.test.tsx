@@ -43,6 +43,35 @@ function postWithUnavailableComparison(
   };
 }
 
+function tikTokPost(summary: string): TikTokTrackedPost {
+  return {
+    id: "tiktok-tracked-post",
+    video_id: "video-id",
+    caption: "A tracked TikTok",
+    published_at: "2026-11-01T00:00:00Z",
+    created_at: "2026-11-01T00:00:00Z",
+    views: 1200,
+    likes: 80,
+    comments: 4,
+    shares: 3,
+    engagement_rate: 7.25,
+    analysis: {
+      comparable: false,
+      comparable_count: 1,
+      summary,
+      stands_out: [],
+      weaker: [],
+      usual_ranges: [],
+      age_days: 30,
+      media_format: "Video",
+      audience_comments: {
+        state: "unavailable",
+        message: "TikTok comment text is unavailable.",
+      },
+    },
+  };
+}
+
 describe("TrackingReportScreen", () => {
   it.each([
     ["too_early", "same_age", "Too early to compare — check back later."],
@@ -95,32 +124,7 @@ describe("TrackingReportScreen", () => {
 
   it("shows TikTok's unlabelled backend summary as original text", async () => {
     const summary = "This TikTok has strong views but its comment rate is below the usual range.";
-    const post: TikTokTrackedPost = {
-      id: "tiktok-tracked-post",
-      video_id: "video-id",
-      caption: "A tracked TikTok",
-      published_at: "2026-11-01T00:00:00Z",
-      created_at: "2026-11-01T00:00:00Z",
-      views: 1200,
-      likes: 80,
-      comments: 4,
-      shares: 3,
-      engagement_rate: 7.25,
-      analysis: {
-        comparable: false,
-        comparable_count: 1,
-        summary,
-        stands_out: [],
-        weaker: [],
-        usual_ranges: [],
-        age_days: 30,
-        media_format: "Video",
-        audience_comments: {
-          state: "unavailable",
-          message: "TikTok comment text is unavailable.",
-        },
-      },
-    };
+    const post = tikTokPost(summary);
     jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
 
     const view = await render(
@@ -129,5 +133,23 @@ describe("TrackingReportScreen", () => {
 
     await waitFor(() => expect(view.getByText(summary)).toBeTruthy());
     expect(view.queryByText("Diagnosis")).toBeNull();
+  });
+
+  it("shows TikTok summaries in six sections when the API supplies the labelled shape", async () => {
+    const post = tikTokPost(
+      "Diagnosis: Views are strong. Evidence: Shares are above the usual range. Hypothesis: The opening held attention. Experiment: Repeat the opening with one new topic. Measure: Compare views and shares. Do not change: Keep the video length stable.",
+    );
+    jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(
+      <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+    );
+
+    await waitFor(() => expect(view.getByText("Diagnosis")).toBeTruthy());
+    expect(view.getByText("Evidence")).toBeTruthy();
+    expect(view.getByText("Hypothesis")).toBeTruthy();
+    expect(view.getByText("Experiment")).toBeTruthy();
+    expect(view.getByText("Measure")).toBeTruthy();
+    expect(view.getByText("Do not change")).toBeTruthy();
   });
 });

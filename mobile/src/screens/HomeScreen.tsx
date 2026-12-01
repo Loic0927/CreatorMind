@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Modal,
   Pressable,
@@ -13,6 +14,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   connectInstagram,
+  deleteTikTokTrackedPost,
+  deleteTrackedPost,
   getConnection,
   getInstagramMedia,
   getTikTokConnection,
@@ -35,16 +38,10 @@ import { Button } from "../components/ui";
 import { colors } from "../theme/colors";
 
 const disconnectedTikTok: TikTokConnection = { connected: false, configured: false, status: "not_connected" };
-const metric = (value?: number | null) => (value == null ? "–" : value.toLocaleString());
 const publishedTime = (value?: number | string) => {
   if (!value) return 0;
   return typeof value === "number" ? value * 1000 : new Date(value).getTime();
 };
-const shortDate = (value?: number | string) =>
-  value
-    ? new Date(publishedTime(value)).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : "Date unavailable";
-
 export function HomeScreen({
   accessToken,
   onOpen,
@@ -63,9 +60,12 @@ export function HomeScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selector, setSelector] = useState(false);
+  const [selectionPlatform, setSelectionPlatform] = useState<DashboardPlatform>("Instagram");
+  const [selectorError, setSelectorError] = useState("");
   const [media, setMedia] = useState<InstagramMedia[]>([]);
   const [tikTokMedia, setTikTokMedia] = useState<TikTokMedia[]>([]);
   const [mediaLoading, setMediaLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
 
   const load = useCallback(
     () =>
@@ -91,27 +91,87 @@ export function HomeScreen({
     void load();
   }, [load]);
 
-  const openSelector = async () => {
-    if (platform === "Instagram" && !connection?.connected) {
-      try {
-        await connectInstagram(accessToken);
-        await load();
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : "Could not connect Instagram.");
-      }
-      return;
+  const connectInstagramAccount = async () => {
+    try {
+      await connectInstagram(accessToken);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not connect Instagram.");
     }
-    if (platform === "TikTok" && !tikTokConnection.connected) {
-      setError("Connect TikTok from web Settings first. The current TikTok callback cannot return to the mobile app.");
-      return;
-    }
-    setSelector(true);
+  };
+
+  const loadSelectionMedia = async (nextPlatform: DashboardPlatform) => {
+    setSelectorError("");
+    if (nextPlatform === "Instagram" && !connection?.connected) return;
+    if (nextPlatform === "TikTok" && !tikTokConnection.connected) return;
     setMediaLoading(true);
     try {
-      if (platform === "Instagram") setMedia((await getInstagramMedia(accessToken)).items);
+      if (nextPlatform === "Instagram") setMedia((await getInstagramMedia(accessToken)).items);
       else setTikTokMedia((await getTikTokMedia(accessToken)).items);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : `Could not load ${platform} posts.`);
+      setSelectorError(reason instanceof Error ? reason.message : `Could not load ${nextPlatform} posts.`);
+    } finally {
+      setMediaLoading(false);
+    }
+  };
+
+  const openSelector = () => {
+    setSelectionPlatform(platform);
+    setSelectorError("");
+    setSelector(true);
+    void loadSelectionMedia(platform);
+  };
+
+  const removeInstagramPost = (post: TrackedPost) =>
+    Alert.alert("Remove tracked post?", "Remove this post from your tracked posts?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Remove",
+        style: "destructive",
+        onPress: async () => {
+          setDeletingId(post.tracking.id);
+          try {
+            await deleteTrackedPost(accessToken, post.tracking.id);
+            setPosts((current) => current.filter((item) => item.tracking.id !== post.tracking.id));
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "Could not remove this post.");
+          } finally {
+            setDeletingId("");
+          }
+        },
+      },
+    ]);
+
+  const removeTikTokPost = (post: TikTokTrackedPost) =>
+    Alert.alert("Remove tracked post?", "Remove this post from your tracked posts?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Remove",
+        style: "destructive",
+        onPress: async () => {
+          setDeletingId(post.id);
+          try {
+            await deleteTikTokTrackedPost(accessToken, post.id);
+            setTikTokPosts((current) => current.filter((item) => item.id !== post.id));
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "Could not remove this post.");
+          } finally {
+            setDeletingId("");
+          }
+        },
+      },
+    ]);
+
+  const trackSelection = async (nextPlatform: DashboardPlatform, id: string) => {
+    setMediaLoading(true);
+    setSelectorError("");
+    try {
+      if (nextPlatform === "Instagram") await trackPost(accessToken, id);
+      else await trackTikTokPost(accessToken, id);
+      setSelector(false);
+      await load();
+    } catch (reason) {
+      setSelectorError(reason instanceof Error ? reason.message : `Could not track this ${nextPlatform} post.`);
     } finally {
       setMediaLoading(false);
     }
@@ -128,8 +188,8 @@ export function HomeScreen({
     (left, right) =>
       publishedTime(right.published_at ?? right.created_at) - publishedTime(left.published_at ?? left.created_at),
   );
-  const connected = platform === "Instagram" ? connection?.connected : tikTokConnection.connected;
-  const availablePosts = platform === "Instagram" ? availableMedia : availableTikTokMedia;
+  const canAddPost = Boolean(connection?.connected || tikTokConnection.connected);
+  const availablePosts = selectionPlatform === "Instagram" ? availableMedia : availableTikTokMedia;
 
   return (
     <View style={styles.page}>
@@ -147,7 +207,7 @@ export function HomeScreen({
       >
         <View style={styles.header}>
           <Text style={styles.title}>Tracked posts</Text>
-          {connected ? (
+          {canAddPost ? (
             <Pressable accessibilityRole="button" onPress={openSelector} style={styles.addButton}>
               <Text style={styles.addButtonText}>Add a post</Text>
             </Pressable>
@@ -168,9 +228,14 @@ export function HomeScreen({
           </View>
         ) : platform === "Instagram" ? (
           !connection?.connected ? (
-            <State message="Connect Instagram" action="Connect Instagram" onPress={openSelector} />
+            <State message="Connect Instagram" action="Connect Instagram" onPress={connectInstagramAccount} />
           ) : (
-            <InstagramPosts posts={orderedPosts} onOpen={onOpen} />
+            <InstagramPosts
+              posts={orderedPosts}
+              deletingId={deletingId}
+              onOpen={onOpen}
+              onRemove={removeInstagramPost}
+            />
           )
         ) : !tikTokConnection.connected ? (
           <View style={styles.state}>
@@ -180,7 +245,12 @@ export function HomeScreen({
             </Text>
           </View>
         ) : (
-          <TikTokPosts posts={orderedTikTokPosts} onOpen={onOpenTikTok} />
+          <TikTokPosts
+            posts={orderedTikTokPosts}
+            deletingId={deletingId}
+            onOpen={onOpenTikTok}
+            onRemove={removeTikTokPost}
+          />
         )}
       </ScrollView>
       <Modal visible={selector} animationType="slide" onRequestClose={() => setSelector(false)}>
@@ -191,24 +261,47 @@ export function HomeScreen({
               <Text style={styles.close}>Close</Text>
             </Pressable>
           </View>
-          <Text style={styles.platformTab}>{platform}</Text>
-          {mediaLoading ? (
+          <PlatformNavigator
+            value={selectionPlatform}
+            onChange={(nextPlatform) => {
+              setSelectionPlatform(nextPlatform);
+              void loadSelectionMedia(nextPlatform);
+            }}
+          />
+          {selectorError ? <Text style={styles.error}>{selectorError}</Text> : null}
+          {selectionPlatform === "TikTok" && !tikTokConnection.connected ? (
+            <View style={styles.state}>
+              <Text style={styles.stateTitle}>TikTok is not connected</Text>
+              <Text style={styles.helper}>
+                Connect TikTok from web Settings first. Mobile OAuth is blocked by the current web-only callback.
+              </Text>
+            </View>
+          ) : selectionPlatform === "Instagram" && !connection?.connected ? (
+            <State
+              message="Connect Instagram"
+              action="Connect Instagram"
+              onPress={() => {
+                setSelector(false);
+                void connectInstagramAccount();
+              }}
+            />
+          ) : mediaLoading ? (
             <ActivityIndicator color={colors.sky} />
           ) : availablePosts.length === 0 ? (
-            <Text style={styles.empty}>All {platform} posts are already tracked.</Text>
+            <Text style={styles.empty}>
+              {selectionPlatform === "TikTok" && !tikTokMedia.length
+                ? "No public TikTok posts were found."
+                : `All ${selectionPlatform} posts are already tracked.`}
+            </Text>
           ) : (
-            <ScrollView horizontal contentContainerStyle={styles.mediaGrid}>
-              {platform === "Instagram"
+            <ScrollView horizontal style={styles.mediaScroller} contentContainerStyle={styles.mediaGrid}>
+              {selectionPlatform === "Instagram"
                 ? availableMedia.map((item) => (
                     <MediaChoice
                       key={item.id}
                       caption={item.caption || "Instagram post"}
                       image={item.thumbnail_url || item.media_url}
-                      onPress={async () => {
-                        await trackPost(accessToken, item.id);
-                        setSelector(false);
-                        await load();
-                      }}
+                      onPress={() => trackSelection("Instagram", item.id)}
                     />
                   ))
                 : availableTikTokMedia.map((item) => (
@@ -216,11 +309,7 @@ export function HomeScreen({
                       key={item.id}
                       caption={item.caption || "TikTok post"}
                       image={item.thumbnail_url}
-                      onPress={async () => {
-                        await trackTikTokPost(accessToken, item.id);
-                        setSelector(false);
-                        await load();
-                      }}
+                      onPress={() => trackSelection("TikTok", item.id)}
                     />
                   ))}
             </ScrollView>
@@ -231,7 +320,17 @@ export function HomeScreen({
   );
 }
 
-function InstagramPosts({ posts, onOpen }: { posts: TrackedPost[]; onOpen: (post: TrackedPost) => void }) {
+function InstagramPosts({
+  posts,
+  deletingId,
+  onOpen,
+  onRemove,
+}: {
+  posts: TrackedPost[];
+  deletingId: string;
+  onOpen: (post: TrackedPost) => void;
+  onRemove: (post: TrackedPost) => void;
+}) {
   return (
     <View style={styles.platformSection}>
       <Text style={styles.platformTitle}>Instagram</Text>
@@ -240,15 +339,29 @@ function InstagramPosts({ posts, onOpen }: { posts: TrackedPost[]; onOpen: (post
           {posts.map((post) => {
             const image = post.media.thumbnail_url || post.media.media_url;
             return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={post.media.caption || "Instagram post"}
-                key={post.tracking.id}
-                onPress={() => onOpen(post)}
-                style={styles.postTile}
-              >
-                {image ? <Image source={{ uri: image }} style={styles.postImage} /> : <View style={styles.postImage} />}
-              </Pressable>
+              <View key={post.tracking.id} style={styles.postTile}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={post.media.caption || "Instagram post"}
+                  onPress={() => onOpen(post)}
+                  style={StyleSheet.absoluteFill}
+                >
+                  {image ? (
+                    <Image source={{ uri: image }} style={styles.postImage} />
+                  ) : (
+                    <View style={styles.postImage} />
+                  )}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove tracked Instagram post"
+                  disabled={Boolean(deletingId)}
+                  onPress={() => onRemove(post)}
+                  style={styles.removeButton}
+                >
+                  <Text style={styles.removeText}>×</Text>
+                </Pressable>
+              </View>
             );
           })}
         </View>
@@ -261,47 +374,53 @@ function InstagramPosts({ posts, onOpen }: { posts: TrackedPost[]; onOpen: (post
   );
 }
 
-function TikTokPosts({ posts, onOpen }: { posts: TikTokTrackedPost[]; onOpen: (post: TikTokTrackedPost) => void }) {
+function TikTokPosts({
+  posts,
+  deletingId,
+  onOpen,
+  onRemove,
+}: {
+  posts: TikTokTrackedPost[];
+  deletingId: string;
+  onOpen: (post: TikTokTrackedPost) => void;
+  onRemove: (post: TikTokTrackedPost) => void;
+}) {
   return (
     <View style={styles.platformSection}>
       <Text style={styles.platformTitle}>TikTok</Text>
       {posts.length ? (
-        posts.map((post) => (
-          <Pressable key={post.id} onPress={() => onOpen(post)} style={styles.tikTokCard}>
-            {post.thumbnail_url ? (
-              <Image source={{ uri: post.thumbnail_url }} style={styles.tikTokImage} />
-            ) : (
-              <View style={styles.tikTokImage} />
-            )}
-            <View style={styles.tikTokBody}>
-              <Text numberOfLines={2} style={styles.tikTokCaption}>
-                {post.caption || "TikTok post"}
-              </Text>
-              <Text style={styles.helper}>{shortDate(post.published_at ?? post.created_at)}</Text>
-              <View style={styles.tikTokMetrics}>
-                <SmallMetric label="Views" value={metric(post.views)} />
-                <SmallMetric label="Likes" value={metric(post.likes)} />
-                <SmallMetric label="Comments" value={metric(post.comments)} />
-                <SmallMetric label="Shares" value={metric(post.shares)} />
-                <SmallMetric label="Saves" value="–" />
-              </View>
+        <View style={styles.postGrid}>
+          {posts.map((post) => (
+            <View key={post.id} style={styles.postTile}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={post.caption || "TikTok post"}
+                onPress={() => onOpen(post)}
+                style={StyleSheet.absoluteFill}
+              >
+                {post.thumbnail_url ? (
+                  <Image source={{ uri: post.thumbnail_url }} style={styles.postImage} />
+                ) : (
+                  <View style={styles.postImage} />
+                )}
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Remove tracked TikTok post"
+                disabled={Boolean(deletingId)}
+                onPress={() => onRemove(post)}
+                style={styles.removeButton}
+              >
+                <Text style={styles.removeText}>×</Text>
+              </Pressable>
             </View>
-          </Pressable>
-        ))
+          ))}
+        </View>
       ) : (
         <View style={styles.emptyPanel}>
           <Text style={styles.empty}>No tracked TikTok posts yet.</Text>
         </View>
       )}
-    </View>
-  );
-}
-
-function SmallMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.smallMetric}>
-      <Text style={styles.smallMetricValue}>{value}</Text>
-      <Text style={styles.smallMetricLabel}>{label}</Text>
     </View>
   );
 }
@@ -345,6 +464,18 @@ const styles = StyleSheet.create({
   postGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   postTile: { width: "32%", aspectRatio: 1, backgroundColor: colors.selected, overflow: "hidden" },
   postImage: { width: "100%", height: "100%", backgroundColor: colors.lineStrong },
+  removeButton: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+  },
+  removeText: { color: colors.primary, fontSize: 20, lineHeight: 22, fontWeight: "900" },
   emptyPanel: {
     padding: 18,
     borderRadius: 16,
@@ -371,41 +502,20 @@ const styles = StyleSheet.create({
   stateTitle: { color: colors.ink, fontSize: 20, fontWeight: "900" },
   helper: { color: colors.muted, fontSize: 12 },
   empty: { color: colors.muted, textAlign: "center", fontSize: 13, fontWeight: "700" },
-  tikTokCard: {
-    minHeight: 126,
-    flexDirection: "row",
-    gap: 12,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.surface,
-  },
-  tikTokImage: { width: 88, height: 112, borderRadius: 12, backgroundColor: colors.lineStrong },
-  tikTokBody: { flex: 1, gap: 7 },
-  tikTokCaption: { color: colors.ink, fontWeight: "900", lineHeight: 19 },
-  tikTokMetrics: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  smallMetric: { width: "30%" },
-  smallMetricValue: { color: colors.ink, fontSize: 13, fontWeight: "900" },
-  smallMetricLabel: { color: colors.muted, fontSize: 10 },
   modal: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: 20 },
   modalHeader: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   modalTitle: { fontSize: 26, fontWeight: "800", color: colors.ink },
   close: { color: colors.primary, fontWeight: "700" },
-  platformTab: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    borderBottomWidth: 2,
-    borderBottomColor: colors.primary,
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: "900",
+  mediaScroller: { flexGrow: 0 },
+  mediaGrid: { alignItems: "flex-start", gap: 12, paddingVertical: 16 },
+  mediaCell: {
+    width: 132,
     alignSelf: "flex-start",
+    borderRadius: 16,
+    overflow: "hidden",
+    backgroundColor: colors.selected,
   },
-  mediaGrid: { gap: 12, paddingVertical: 16 },
-  mediaCell: { width: 132, borderRadius: 16, overflow: "hidden", backgroundColor: colors.selected },
-  mediaImage: { width: "100%", aspectRatio: 1, backgroundColor: colors.selected },
-  mediaCaption: { minHeight: 48, padding: 8, color: colors.ink, fontSize: 12, fontWeight: "800" },
+  mediaImage: { width: 132, height: 132, backgroundColor: colors.selected },
+  mediaCaption: { height: 48, padding: 8, color: colors.ink, fontSize: 12, lineHeight: 16, fontWeight: "800" },
   error: { color: colors.danger, fontSize: 13 },
 });

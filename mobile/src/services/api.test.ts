@@ -1,4 +1,6 @@
 import {
+  deleteTikTokTrackedPost,
+  deleteTrackedPost,
   disconnectTikTok,
   getTikTokConnection,
   getTikTokMedia,
@@ -66,5 +68,15 @@ describe("TikTok API client", () => {
       expect.stringContaining("/api/tiktok/connection"),
       expect.objectContaining({ method: "DELETE" }),
     );
+  });
+
+  it("removes encoded Instagram and TikTok tracked posts", async () => {
+    await deleteTrackedPost("token", "instagram/tracked");
+    await deleteTikTokTrackedPost("token", "tiktok/tracked");
+
+    expect(fetchMock.mock.calls[0][0]).toEqual(expect.stringContaining("/tracked-posts/instagram%2Ftracked"));
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ method: "DELETE" }));
+    expect(fetchMock.mock.calls[1][0]).toEqual(expect.stringContaining("/api/tiktok/tracked/tiktok%2Ftracked"));
+    expect(fetchMock.mock.calls[1][1]).toEqual(expect.objectContaining({ method: "DELETE" }));
   });
 });

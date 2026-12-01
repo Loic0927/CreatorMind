@@ -41,4 +41,34 @@ describe("SettingsScreen", () => {
     expect(view.getByRole("link", { name: "Privacy" })).toBeTruthy();
     expect(view.getByRole("link", { name: "Terms" })).toBeTruthy();
   });
+
+  it("matches the connected TikTok account panel from web", async () => {
+    jest.mocked(getConnection).mockResolvedValue({
+      connected: false,
+      configured: true,
+      status: "not_connected",
+    });
+    jest.mocked(getTikTokConnection).mockResolvedValue({
+      connected: true,
+      configured: true,
+      status: "connected",
+      display_name: "creator",
+      updated_at: "2026-12-01T02:00:00Z",
+    });
+
+    const view = await render(
+      <SettingsScreen
+        email="creator@example.com"
+        accessToken="token"
+        onLogout={jest.fn()}
+        onAccountDeleted={jest.fn()}
+      />,
+    );
+
+    expect(await view.findByText("@creator")).toBeTruthy();
+    expect(view.getByText(/Last synced/)).toBeTruthy();
+    expect(view.getAllByText("Log out")).toHaveLength(2);
+    expect(view.queryByText("Disconnect")).toBeNull();
+    expect(view.queryByText("Refresh connection")).toBeNull();
+  });
 });
