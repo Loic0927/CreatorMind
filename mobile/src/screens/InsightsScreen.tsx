@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AiConsentModal } from "../components/AiConsentModal";
 import { ApiError, getAccountInsights, grantAIProcessingConsent, refreshTrackedPost } from "../services/api";
-import { AccountInsightsData, PerformancePost } from "../types";
+import { AccountInsightsData, PerformancePost, TikTokTrackedPost } from "../types";
 import { UnifiedPicker } from "../components/UnifiedPicker";
 import { colors } from "../theme/colors";
+import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
+import { TikTokInsightsScreen } from "./TikTokInsightsScreen";
 
 type SortKey = "views" | "reach" | "engagement_rate" | "shares" | "saves" | "comments" | "newest";
 const sortKeys: SortKey[] = ["views", "reach", "engagement_rate", "shares", "saves", "comments", "newest"];
@@ -23,11 +25,38 @@ const cellValue = (post: PerformancePost, key: SortKey) => {
 export function InsightsScreen({
   accessToken,
   onOpen,
+  onOpenTikTok,
   onConnect,
 }: {
   accessToken: string;
   onOpen: (trackedId: string) => void;
+  onOpenTikTok: (post: TikTokTrackedPost) => void;
   onConnect: () => void;
+}) {
+  const [platform, setPlatform] = useState<DashboardPlatform>("Instagram");
+  if (platform === "TikTok") {
+    return <TikTokInsightsScreen accessToken={accessToken} onOpen={onOpenTikTok} onPlatformChange={setPlatform} />;
+  }
+  return (
+    <InstagramInsightsScreen
+      accessToken={accessToken}
+      onOpen={onOpen}
+      onConnect={onConnect}
+      onPlatformChange={setPlatform}
+    />
+  );
+}
+
+function InstagramInsightsScreen({
+  accessToken,
+  onOpen,
+  onConnect,
+  onPlatformChange,
+}: {
+  accessToken: string;
+  onOpen: (trackedId: string) => void;
+  onConnect: () => void;
+  onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
   const [data, setData] = useState<AccountInsightsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,9 +130,7 @@ export function InsightsScreen({
     return (
       <>
         <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.platformNav}>
-            <Text style={styles.platformNavText}>Instagram</Text>
-          </View>
+          <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
           <View style={styles.loadingCard}>
             <ActivityIndicator color={colors.sky} />
             <Text style={styles.muted}>Preparing your insights</Text>
@@ -127,9 +154,7 @@ export function InsightsScreen({
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.platformNav}>
-          <Text style={styles.platformNavText}>Instagram</Text>
-        </View>
+        <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
         {notice ? (
           <View>
             <Text style={styles.error}>{notice}</Text>
@@ -265,17 +290,6 @@ function PostRow({
 }
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32, gap: 14, backgroundColor: colors.canvas },
-  platformNav: { minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "flex-start" },
-  platformNavText: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    borderBottomWidth: 2,
-    borderBottomColor: colors.primary,
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: "900",
-  },
   card: {
     padding: 16,
     borderRadius: 16,

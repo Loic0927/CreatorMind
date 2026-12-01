@@ -2,11 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import { InstagramAccountCard } from "../components/InstagramAccountCard";
+import { TikTokAccountCard } from "../components/TikTokAccountCard";
 import { Button } from "../components/ui";
-import { connectInstagram, deleteAccount, disconnectInstagram, getConnection } from "../services/api";
+import {
+  connectInstagram,
+  deleteAccount,
+  disconnectInstagram,
+  disconnectTikTok,
+  getConnection,
+  getTikTokConnection,
+} from "../services/api";
 import { clearSession } from "../services/auth";
 import { legalUrl } from "../config/environment";
-import { InstagramConnection } from "../types";
+import { InstagramConnection, TikTokConnection } from "../types";
 import { colors } from "../theme/colors";
 
 export function SettingsScreen({
@@ -25,12 +33,18 @@ export function SettingsScreen({
     configured: false,
     status: "not_connected",
   });
+  const [tikTokConnection, setTikTokConnection] = useState<TikTokConnection>({
+    connected: false,
+    configured: false,
+    status: "not_connected",
+  });
   const [error, setError] = useState("");
   const load = useCallback(
     () =>
-      getConnection(accessToken)
-        .then((nextConnection) => {
+      Promise.all([getConnection(accessToken), getTikTokConnection(accessToken)])
+        .then(([nextConnection, nextTikTokConnection]) => {
           setConnection(nextConnection);
+          setTikTokConnection(nextTikTokConnection);
           setError("");
         })
         .catch((e) => setError(e instanceof Error ? e.message : "Could not load connection.")),
@@ -56,6 +70,31 @@ export function SettingsScreen({
         onPress: async () => {
           await disconnectInstagram(accessToken);
           await load();
+        },
+      },
+    ]);
+  const explainTikTokConnect = () =>
+    Alert.alert(
+      "Connect TikTok on the web",
+      "The TikTok callback currently returns to PostBridge web Settings, so it cannot complete inside the mobile app.",
+    );
+  const refreshTikTokConnection = async () => {
+    try {
+      setTikTokConnection(await getTikTokConnection(accessToken));
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not refresh TikTok connection.");
+    }
+  };
+  const confirmTikTokDisconnect = () =>
+    Alert.alert("Disconnect TikTok?", "PostBridge will stop using this connection until you connect it again.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Disconnect",
+        style: "destructive",
+        onPress: async () => {
+          await disconnectTikTok(accessToken);
+          await refreshTikTokConnection();
         },
       },
     ]);
@@ -104,6 +143,12 @@ export function SettingsScreen({
         onConnect={connect}
         onRefresh={load}
         onDisconnect={confirmDisconnect}
+      />
+      <TikTokAccountCard
+        connection={tikTokConnection}
+        onConnect={explainTikTokConnect}
+        onRefresh={() => void refreshTikTokConnection()}
+        onDisconnect={confirmTikTokDisconnect}
       />
       <View style={styles.legalLinks}>
         <Pressable accessibilityRole="link" onPress={() => openLegal("/privacy")}>

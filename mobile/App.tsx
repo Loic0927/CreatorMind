@@ -24,7 +24,7 @@ import { TrackingReportScreen } from "./src/screens/TrackingReportScreen";
 import { AuthIntent, getSession, logout, requestLoginCode, verifyLoginCode, Session } from "./src/services/auth";
 import { connectInstagram, getConnection, getTrackedPost } from "./src/services/api";
 import { legalUrl } from "./src/config/environment";
-import { AppScreen, Draft, InstagramConnection, TrackedPost } from "./src/types";
+import { AppScreen, Draft, InstagramConnection, TikTokTrackedPost, TrackedPost } from "./src/types";
 import { colors } from "./src/theme/colors";
 
 const emptyDraft: Draft = {
@@ -60,6 +60,8 @@ function AppContent() {
   const [screen, setScreen] = useState<AppScreen>("home");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [selected, setSelected] = useState<TrackedPost | null>(null);
+  const [selectedTikTok, setSelectedTikTok] = useState<TikTokTrackedPost | null>(null);
+  const [analyzePlatform, setAnalyzePlatform] = useState<"Instagram" | "TikTok">("Instagram");
   const [connection, setConnection] = useState<InstagramConnection | null>(null);
   useEffect(() => {
     getSession()
@@ -81,11 +83,21 @@ function AppContent() {
   if (!session) return <Login onLogin={setSession} />;
   const openPost = (post: TrackedPost) => {
     setSelected(post);
+    setSelectedTikTok(null);
+    setAnalyzePlatform("Instagram");
+    setScreen("analyze");
+  };
+  const openTikTokPost = (post: TikTokTrackedPost) => {
+    setSelected(null);
+    setSelectedTikTok(post);
+    setAnalyzePlatform("TikTok");
     setScreen("analyze");
   };
   const openTrackedId = async (id: string) => {
     try {
       setSelected(await getTrackedPost(session.accessToken, id));
+      setSelectedTikTok(null);
+      setAnalyzePlatform("Instagram");
       setScreen("analyze");
     } catch (reason) {
       Alert.alert("Analyze", reason instanceof Error ? reason.message : "Could not load this post.");
@@ -104,7 +116,9 @@ function AppContent() {
       <StatusBar style="dark" />
       <KeyboardAvoidingView style={styles.appContent} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={styles.body}>
-          {screen === "home" && <HomeScreen accessToken={session.accessToken} onOpen={openPost} />}
+          {screen === "home" && (
+            <HomeScreen accessToken={session.accessToken} onOpen={openPost} onOpenTikTok={openTikTokPost} />
+          )}
           {screen === "create" && (
             <CreateScreen draft={draft} setDraft={setDraft} connection={connection} accessToken={session.accessToken} />
           )}
@@ -112,13 +126,23 @@ function AppContent() {
             <TrackingReportScreen
               accessToken={session.accessToken}
               initial={selected}
-              onBack={selected ? () => setSelected(null) : undefined}
+              initialTikTok={selectedTikTok}
+              initialPlatform={analyzePlatform}
+              onBack={
+                selected || selectedTikTok
+                  ? () => {
+                      setSelected(null);
+                      setSelectedTikTok(null);
+                    }
+                  : undefined
+              }
             />
           )}
           {screen === "insights" && (
             <InsightsScreen
               accessToken={session.accessToken}
               onOpen={(id) => void openTrackedId(id)}
+              onOpenTikTok={openTikTokPost}
               onConnect={connect}
             />
           )}
@@ -140,6 +164,10 @@ function AppContent() {
               key={item.key}
               onPress={() => {
                 if (item.key === "analyze") setSelected(null);
+                if (item.key === "analyze") {
+                  setSelectedTikTok(null);
+                  setAnalyzePlatform("Instagram");
+                }
                 setScreen(item.key);
               }}
               style={styles.navItem}

@@ -50,6 +50,7 @@ PostBridge should let any signed-in creator:
 - Predicted view counts are not part of the product experience. Creation returns editable copy only; performance analysis must prefer observed provider metrics and clearly labelled interpretation.
 - Caption generation can target one or more selected platforms and uses both the content brief and uploaded media. For short videos, Gemini may use the visual sequence, audio, and on-screen text as grounded caption reference. Publication capability is evaluated independently for every selected platform.
 - The web multimodal creation flow supports JPG, PNG, and WebP images plus short MP4/WebM/MOV videos up to 7 MB and 60 seconds; the backend keeps a 10 MB safety ceiling. Mobile creation remains image-only until the cross-platform parity work is extended.
+- Mobile post creation is currently image-only. Publishing to TikTok requires a video, so TikTok publishing on mobile remains a separate product and implementation decision; the current mobile TikTok scope is connection status, tracking, and analysis only.
 - Provider credentials and access tokens remain server-side and encrypted. Client applications never receive permanent provider tokens.
 - Account Context contains only account theme, account description, and target audience. These fields must remain platform-neutral and creator-specific.
 

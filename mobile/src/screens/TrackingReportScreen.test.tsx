@@ -1,12 +1,15 @@
 import { render, waitFor } from "@testing-library/react-native";
-import { getTrackedPost } from "../services/api";
-import { TrackedPost } from "../types";
+import { getTikTokTrackedPost, getTrackedPost } from "../services/api";
+import { TikTokTrackedPost, TrackedPost } from "../types";
 import { TrackingReportScreen } from "./TrackingReportScreen";
 
 jest.mock("../services/api", () => ({
   getTrackedPost: jest.fn(),
   getTrackedPosts: jest.fn(),
   refreshTrackedPost: jest.fn(),
+  getTikTokTrackedPost: jest.fn(),
+  getTikTokTrackedPosts: jest.fn(),
+  refreshTikTokTrackedPost: jest.fn(),
 }));
 
 function postWithUnavailableComparison(
@@ -88,5 +91,43 @@ describe("TrackingReportScreen", () => {
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
 
     await waitFor(() => expect(view.getByText("Your summary is being prepared.")).toBeTruthy());
+  });
+
+  it("shows TikTok's unlabelled backend summary as original text", async () => {
+    const summary = "This TikTok has strong views but its comment rate is below the usual range.";
+    const post: TikTokTrackedPost = {
+      id: "tiktok-tracked-post",
+      video_id: "video-id",
+      caption: "A tracked TikTok",
+      published_at: "2026-11-01T00:00:00Z",
+      created_at: "2026-11-01T00:00:00Z",
+      views: 1200,
+      likes: 80,
+      comments: 4,
+      shares: 3,
+      engagement_rate: 7.25,
+      analysis: {
+        comparable: false,
+        comparable_count: 1,
+        summary,
+        stands_out: [],
+        weaker: [],
+        usual_ranges: [],
+        age_days: 30,
+        media_format: "Video",
+        audience_comments: {
+          state: "unavailable",
+          message: "TikTok comment text is unavailable.",
+        },
+      },
+    };
+    jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(
+      <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+    );
+
+    await waitFor(() => expect(view.getByText(summary)).toBeTruthy());
+    expect(view.queryByText("Diagnosis")).toBeNull();
   });
 });

@@ -8,9 +8,11 @@ import {
   grantAIProcessingConsent,
   refreshTrackedPost,
 } from "../services/api";
-import { MetricKey, NotComparableReason, RangeRow, TrackedPost } from "../types";
+import { MetricKey, NotComparableReason, RangeRow, TikTokTrackedPost, TrackedPost } from "../types";
 import { colors } from "../theme/colors";
 import { parseSummary, SummarySections } from "../lib/summary";
+import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
+import { TikTokTrackingReport } from "./TikTokTrackingReport";
 
 const labels: Record<MetricKey, string> = {
   views: "Views",
@@ -32,11 +34,47 @@ const comparisonUnavailableMessage = (reason?: NotComparableReason | null) => {
 export function TrackingReportScreen({
   accessToken,
   initial,
+  initialTikTok,
+  initialPlatform = "Instagram",
   onBack,
 }: {
   accessToken: string;
   initial?: TrackedPost | null;
+  initialTikTok?: TikTokTrackedPost | null;
+  initialPlatform?: DashboardPlatform;
   onBack?: () => void;
+}) {
+  const [platform, setPlatform] = useState<DashboardPlatform>(initialPlatform);
+  if (platform === "TikTok") {
+    return (
+      <TikTokTrackingReport
+        accessToken={accessToken}
+        initial={initialTikTok}
+        onBack={onBack}
+        onPlatformChange={setPlatform}
+      />
+    );
+  }
+  return (
+    <InstagramTrackingReport
+      accessToken={accessToken}
+      initial={initial}
+      onBack={onBack}
+      onPlatformChange={setPlatform}
+    />
+  );
+}
+
+function InstagramTrackingReport({
+  accessToken,
+  initial,
+  onBack,
+  onPlatformChange,
+}: {
+  accessToken: string;
+  initial?: TrackedPost | null;
+  onBack?: () => void;
+  onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
   const [post, setPost] = useState<TrackedPost | null>(initial ?? null);
   const [posts, setPosts] = useState<TrackedPost[]>([]);
@@ -89,12 +127,15 @@ export function TrackingReportScreen({
       setSavingConsent(false);
     }
   };
+  const goBack = () => {
+    setPost(null);
+    setLoading(true);
+    onBack?.();
+  };
   if (!post)
     return (
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.platformNav}>
-          <Text style={styles.platformNavText}>Instagram</Text>
-        </View>
+        <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
         {loading ? (
           <View style={styles.loadingCard}>
             <ActivityIndicator color={colors.sky} />
@@ -137,12 +178,11 @@ export function TrackingReportScreen({
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
+        <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
         <View style={styles.titleRow}>
-          {onBack ? (
-            <Pressable onPress={onBack} style={styles.back}>
-              <Text style={styles.backText}>‹</Text>
-            </Pressable>
-          ) : null}
+          <Pressable onPress={goBack} style={styles.back}>
+            <Text style={styles.backText}>‹</Text>
+          </Pressable>
           <Text style={styles.title}>Analyze</Text>
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -377,17 +417,6 @@ function Range({ row }: { row: RangeRow }) {
 
 const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 32, gap: 14, backgroundColor: colors.canvas },
-  platformNav: { minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "flex-start" },
-  platformNavText: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    borderBottomWidth: 2,
-    borderBottomColor: colors.primary,
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: "900",
-  },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   title: { fontSize: 30, lineHeight: 40, fontWeight: "900", color: colors.ink },
   back: {

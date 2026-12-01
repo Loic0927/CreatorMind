@@ -9,6 +9,9 @@ import {
   MediaMimeType,
   PublicationResult,
   SocialPlatform,
+  TikTokConnection,
+  TikTokMedia,
+  TikTokTrackedPost,
   TrackedPost,
   TrackedPostListResponse,
 } from "../types";
@@ -46,6 +49,21 @@ export const getTrackedPost = (token: string, id: string): Promise<TrackedPost> 
   request<TrackedPost>(`/tracked-posts/${encodeURIComponent(id)}`, token);
 export const getInstagramMedia = (token: string) =>
   request<{ status: string; items: InstagramMedia[] }>("/api/instagram/media", token);
+export const getTikTokConnection = (token: string) => request<TikTokConnection>("/api/tiktok/connection", token);
+export const getTikTokMedia = (token: string) => request<{ items: TikTokMedia[] }>("/api/tiktok/media", token);
+export const getTikTokTrackedPosts = (token: string) =>
+  request<{ items: TikTokTrackedPost[] }>("/api/tiktok/tracked", token);
+export const getTikTokTrackedPost = (token: string, id: string) =>
+  request<TikTokTrackedPost>(`/api/tiktok/tracked/${encodeURIComponent(id)}`, token);
+export const trackTikTokPost = (token: string, videoId: string) =>
+  request<TikTokTrackedPost>("/api/tiktok/tracked", token, {
+    method: "POST",
+    body: JSON.stringify({ video_id: videoId }),
+  });
+export const refreshTikTokTrackedPost = (token: string, id: string) =>
+  request<TikTokTrackedPost>(`/api/tiktok/tracked/${encodeURIComponent(id)}/refresh`, token, { method: "POST" });
+export const disconnectTikTok = (token: string) =>
+  request<{ disconnected: boolean }>("/api/tiktok/connection", token, { method: "DELETE" });
 export const trackPost = (token: string, mediaId: string) =>
   request<{ id: string }>("/tracked-posts", token, { method: "POST", body: JSON.stringify({ media_id: mediaId }) });
 export const refreshTrackedPost = (token: string, id: string): Promise<TrackedPost> =>

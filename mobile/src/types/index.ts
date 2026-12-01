@@ -29,9 +29,26 @@ export type {
   Snapshot,
   SocialPlatform,
   SummaryStatus,
+  TikTokAnalysisRow,
+  TikTokConnection,
+  TikTokMetricKey,
+  TikTokPostAnalysis,
+  TikTokTrackedPost,
   TrackedPost,
   TrackedPostListResponse,
 } from "../../../shared/api";
+
+export type TikTokMedia = {
+  id: string;
+  caption: string;
+  thumbnail_url?: string;
+  permalink?: string;
+  published_at?: number | string;
+  likes?: number | null;
+  comments?: number | null;
+  shares?: number | null;
+  views?: number | null;
+};
 
 export type Draft = {
   information: string;
