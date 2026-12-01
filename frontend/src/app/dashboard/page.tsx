@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Session, connectInstagram, saveSession, storedSession } from "@/lib/postbridge";
 import { AnalyzeTab } from "@/components/dashboard/AnalyzeTab";
+import type { DashboardPlatform } from "@/components/dashboard/PlatformNavigator";
 import { CreateTab } from "@/components/dashboard/CreateTab";
 import { HomeTab } from "@/components/dashboard/HomeTab";
 import { InsightsTab } from "@/components/dashboard/InsightsTab";
@@ -44,6 +45,8 @@ export default function DashboardPage() {
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>("home");
   const [analyzeId, setAnalyzeId] = useState("");
+  // Kept here (not inside AnalyzeTab) so Back from a post returns to the platform the user was on.
+  const [analyzePlatform, setAnalyzePlatform] = useState<DashboardPlatform>("Instagram");
 
   useEffect(() => {
     setSession(storedSession());
@@ -51,6 +54,7 @@ export default function DashboardPage() {
       const location = dashboardLocation();
       setTab(location.tab);
       setAnalyzeId(location.analyzeId);
+      if (location.analyzeId.startsWith("tiktok:")) setAnalyzePlatform("TikTok");
     };
     syncLocation();
     window.addEventListener("popstate", syncLocation);
@@ -86,6 +90,7 @@ export default function DashboardPage() {
     window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
     setTab(nextTab);
     setAnalyzeId(nextTab === "analyze" ? nextAnalyzeId : "");
+    if (nextAnalyzeId.startsWith("tiktok:")) setAnalyzePlatform("TikTok");
   };
 
   return (
@@ -121,6 +126,8 @@ export default function DashboardPage() {
             <AnalyzeTab
               session={session}
               initialId={analyzeId}
+              initialPlatform={analyzePlatform}
+              onPlatformChange={setAnalyzePlatform}
               onOpen={(id) => navigate("analyze", id)}
               onClear={() => navigate("analyze")}
             />

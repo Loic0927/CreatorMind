@@ -118,4 +118,23 @@ describe("AnalyzeTab", () => {
 
     expect(await screen.findByText("Your summary is being prepared.")).toBeInTheDocument();
   });
+
+  it("starts on the platform the dashboard remembers, so Back from a TikTok post stays on TikTok", async () => {
+    vi.mocked(getTrackedPosts).mockResolvedValueOnce({ items: [] });
+    vi.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({
+      items: [
+        {
+          id: "tracked-tiktok",
+          video_id: "video",
+          caption: "Remembered TikTok post",
+          published_at: "2026-11-24T00:00:00Z",
+          created_at: "2026-11-24T00:00:00Z",
+        },
+      ],
+    });
+
+    render(<AnalyzeTab session={session} initialPlatform="TikTok" onClear={() => {}} />);
+
+    expect(await screen.findByText("Remembered TikTok post")).toBeInTheDocument();
+  });
 });

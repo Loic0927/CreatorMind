@@ -10,7 +10,7 @@ import {
 } from "@/lib/postbridge";
 import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { Card, PageTitle } from "@/components/dashboard/ui";
-import { FindingCard, Headline, RangeBar } from "@/components/dashboard/AnalysisParts";
+import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -120,38 +120,12 @@ export function TikTokPostTab({
           ) : null}
           {analysis?.comparable ? (
             <>
-              <div className="grid gap-4 lg:grid-cols-2">
-                <FindingCard
-                  title="Stands out"
-                  positive
-                  rows={analysis.stands_out}
-                  empty="Nothing is above the usual range."
-                  labels={metricLabels}
-                />
-                <FindingCard
-                  title="Weaker"
-                  rows={analysis.weaker}
-                  empty="Nothing is weaker than usual."
-                  labels={metricLabels}
-                />
-              </div>
-              <Card>
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-xl font-black">Usual range</h2>
-                  <span aria-hidden className="text-lg">
-                    ⌃
-                  </span>
-                </div>
-                <div className="space-y-5">
-                  {analysis.usual_ranges.map((row) => (
-                    <RangeBar key={row.metric} row={row} labels={metricLabels} />
-                  ))}
-                </div>
-              </Card>
+              <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} labels={metricLabels} />
+              <UsualRangeCard rows={analysis.usual_ranges} labels={metricLabels} />
             </>
           ) : (
             <Card>
-              <p className="text-sm text-muted">Track at least three TikTok posts to compare their usual ranges.</p>
+              <p className="text-sm text-muted">Track at least two other TikTok posts to compare their usual ranges.</p>
             </Card>
           )}
           <Card>

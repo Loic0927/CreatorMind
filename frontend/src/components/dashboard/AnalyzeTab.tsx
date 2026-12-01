@@ -18,7 +18,7 @@ import { errorMessage, formatNumber, formatRate, metricLabel } from "@/lib/forma
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
-import { FindingCard, Headline, RangeBar } from "@/components/dashboard/AnalysisParts";
+import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { parseSummary } from "@/lib/summary";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
@@ -36,19 +36,23 @@ const comparisonUnavailableMessage = (reason?: NotComparableReason | null) => {
 export function AnalyzeTab({
   session,
   initialId,
+  initialPlatform = "Instagram",
   onOpen,
   onClear,
+  onPlatformChange,
   detailTitle = "Analyze",
 }: {
   session: Session;
   initialId?: string;
+  initialPlatform?: DashboardPlatform;
   onOpen?: (id: string) => void;
   onClear: () => void;
+  onPlatformChange?: (platform: DashboardPlatform) => void;
   detailTitle?: string;
 }) {
   const [posts, setPosts] = useState<TrackedPost[]>([]);
   const [tikTokPosts, setTikTokPosts] = useState<TikTokTrackedPost[]>([]);
-  const [platform, setPlatform] = useState<DashboardPlatform>("Instagram");
+  const [platform, setPlatform] = useState<DashboardPlatform>(initialPlatform);
   const [selectedId, setSelectedId] = useState(initialId ?? "");
   const [post, setPost] = useState<TrackedPost | null>(null);
   const [loading, setLoading] = useState(true);
@@ -117,6 +121,7 @@ export function AnalyzeTab({
 
   const changePlatform = (nextPlatform: DashboardPlatform) => {
     setPlatform(nextPlatform);
+    onPlatformChange?.(nextPlatform);
     setDeleted(false);
     setShowComments(false);
   };
@@ -333,28 +338,8 @@ export function AnalyzeTab({
 
           {analysis?.comparable ? (
             <>
-              <div className="grid gap-4 lg:grid-cols-2">
-                <FindingCard
-                  title="Stands out"
-                  positive
-                  rows={analysis.stands_out}
-                  empty="Nothing is above the usual range."
-                />
-                <FindingCard title="Weaker" rows={analysis.weaker} empty="Nothing is weaker than usual." />
-              </div>
-              <Card>
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-xl font-black">Usual range</h2>
-                  <span aria-hidden className="text-lg">
-                    ⌃
-                  </span>
-                </div>
-                <div className="space-y-5">
-                  {analysis.usual_ranges.map((row) => (
-                    <RangeBar key={row.metric} row={row} />
-                  ))}
-                </div>
-              </Card>
+              <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} />
+              <UsualRangeCard rows={analysis.usual_ranges} />
             </>
           ) : (
             <Card>

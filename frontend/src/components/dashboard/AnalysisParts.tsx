@@ -70,6 +70,52 @@ export function FindingCard({
   );
 }
 
+/** Stands out and Weaker cards side by side on large screens. */
+export function FindingsGrid({
+  standsOut,
+  weaker,
+  labels = metricLabel,
+}: {
+  standsOut: AnalysisRow[];
+  weaker: AnalysisRow[];
+  labels?: Record<string, string>;
+}) {
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <FindingCard
+        title="Stands out"
+        positive
+        rows={standsOut}
+        empty="Nothing is above the usual range."
+        labels={labels}
+      />
+      <FindingCard title="Weaker" rows={weaker} empty="Nothing is weaker than usual." labels={labels} />
+    </div>
+  );
+}
+
+/** Usual range card listing each metric's band and current position. */
+export function UsualRangeCard({
+  rows,
+  labels = metricLabel,
+}: {
+  rows: AnalysisRow[];
+  labels?: Record<string, string>;
+}) {
+  return (
+    <Card>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-xl font-black">Usual range</h2>
+      </div>
+      <div className="space-y-5">
+        {rows.map((row) => (
+          <RangeBar key={row.metric} row={row} labels={labels} />
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export function RangeBar({ row, labels = metricLabel }: { row: AnalysisRow; labels?: Record<string, string> }) {
   const [showValue, setShowValue] = useState(false);
   const label = labels[row.metric];
