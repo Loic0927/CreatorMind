@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import { InstagramAccountCard } from "../components/InstagramAccountCard";
+import { QuickSetupCard } from "../components/QuickSetupCard";
 import { TikTokAccountCard } from "../components/TikTokAccountCard";
 import { Button } from "../components/ui";
 import {
@@ -129,6 +130,7 @@ export function SettingsScreen({
           </View>
         </View>
       </View>
+      <QuickSetupCard key={accessToken} accessToken={accessToken} />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <InstagramAccountCard
         connection={connection}

@@ -1,5 +1,5 @@
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import { Alert } from "react-native";
+import { Alert, Linking } from "react-native";
 import {
   deleteTikTokTrackedPost,
   getConnection,
@@ -41,6 +41,33 @@ const instagramPost: TrackedPost = {
 };
 
 describe("HomeScreen platform switching", () => {
+  it("opens Instagram and TikTok permalinks instead of Analyze", async () => {
+    const instagramUrl = "https://www.instagram.com/reel/coin/";
+    const tiktokUrl = "https://www.tiktok.com/@creator/video/123";
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true });
+    jest.mocked(getTrackedPosts).mockResolvedValue({
+      items: [{ ...instagramPost, media: { ...instagramPost.media, permalink: instagramUrl } }],
+    });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTikTokTrackedPosts).mockResolvedValue({
+      items: [{ id: "clip", video_id: "clip", caption: "TikTok clip", created_at: "2026-11-02", permalink: tiktokUrl }],
+    });
+    const onOpen = jest.fn();
+    const onOpenTikTok = jest.fn();
+    try {
+      const view = await render(<HomeScreen accessToken="token" onOpen={onOpen} onOpenTikTok={onOpenTikTok} />);
+      await fireEvent.press(await view.findByRole("button", { name: "Instagram item" }));
+      await fireEvent.press(view.getByRole("tab", { name: "TikTok" }));
+      await fireEvent.press(view.getByRole("button", { name: "TikTok clip" }));
+      expect(openURL.mock.calls).toEqual([[instagramUrl], [tiktokUrl]]);
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(onOpenTikTok).not.toHaveBeenCalled();
+    } finally {
+      openURL.mockRestore();
+    }
+  });
+
   it("shows only the selected platform's tracked posts", async () => {
     jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
     jest.mocked(getTrackedPosts).mockResolvedValue({ items: [instagramPost] });

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Modal,
   Pressable,
   RefreshControl,
@@ -320,6 +321,15 @@ export function HomeScreen({
   );
 }
 
+function openSocialPost(permalink: string | null | undefined, openAnalyze: () => void) {
+  const url = permalink?.trim();
+  if (!url) {
+    openAnalyze();
+    return;
+  }
+  void Linking.openURL(url).catch(() => Alert.alert("Could not open post", "Try again, or view the post in Analyze."));
+}
+
 function InstagramPosts({
   posts,
   deletingId,
@@ -339,7 +349,7 @@ function InstagramPosts({
         id: post.tracking.id,
         caption: post.media.caption,
         image: post.media.thumbnail_url || (post.media.media_type !== "VIDEO" ? post.media.media_url : undefined),
-        onOpen: () => onOpen(post),
+        onOpen: () => openSocialPost(post.media.permalink, () => onOpen(post)),
         onRemove: () => onRemove(post),
       }))}
     />
@@ -365,7 +375,7 @@ function TikTokPosts({
         id: post.id,
         caption: post.caption,
         image: post.thumbnail_url,
-        onOpen: () => onOpen(post),
+        onOpen: () => openSocialPost(post.permalink, () => onOpen(post)),
         onRemove: () => onRemove(post),
       }))}
     />
@@ -416,6 +426,7 @@ function TrackedPostGrid({
                     accessibilityRole="button"
                     accessibilityLabel={`Remove tracked ${platform} post`}
                     disabled={deleting}
+                    hitSlop={9}
                     onPress={tile.onRemove}
                     style={styles.removeButton}
                   >
@@ -512,14 +523,14 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 6,
     right: 6,
-    width: 28,
-    height: 28,
+    width: 22,
+    height: 22,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
-    backgroundColor: colors.surface,
+    borderRadius: 11,
+    backgroundColor: "rgba(255, 255, 255, 0.72)",
   },
-  removeText: { color: colors.primary, fontSize: 20, lineHeight: 22, fontWeight: "900" },
+  removeText: { color: colors.primary, fontSize: 15, lineHeight: 17, fontWeight: "700" },
   emptyPanel: {
     padding: 18,
     borderRadius: 16,

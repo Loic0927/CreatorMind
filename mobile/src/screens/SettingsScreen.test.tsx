@@ -1,6 +1,7 @@
-import { render } from "@testing-library/react-native";
+import { fireEvent, render } from "@testing-library/react-native";
 import { SettingsScreen } from "./SettingsScreen";
-import { getConnection, getTikTokConnection } from "../services/api";
+import { getAccountContext, getConnection, getTikTokConnection, updateAccountContext } from "../services/api";
+import type { AccountContext } from "../types";
 
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(), maybeCompleteAuthSession: jest.fn() }));
 jest.mock("../services/api", () => ({
@@ -10,9 +11,64 @@ jest.mock("../services/api", () => ({
   disconnectTikTok: jest.fn(),
   getConnection: jest.fn(),
   getTikTokConnection: jest.fn(),
+  getAccountContext: jest.fn(),
+  updateAccountContext: jest.fn(),
 }));
 
+const context: AccountContext = {
+  account_theme: "Coins",
+  about_this_account: "Coin collecting",
+  target_audience: "Collectors",
+  tone_keys: ["warm", "direct"],
+  tone_other: "",
+  content_formats: ["reel_video"],
+  caption_language: "english",
+  primary_category: "education",
+  primary_category_other: "",
+  audience_age_ranges: ["25_34"],
+  preferred_hashtags: ["#coins"],
+};
+
 describe("SettingsScreen", () => {
+  beforeEach(() => {
+    jest.mocked(getAccountContext).mockResolvedValue(context);
+    jest.mocked(updateAccountContext).mockImplementation(async (_token, value) => value);
+    jest.mocked(getConnection).mockResolvedValue({ connected: false, configured: true });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: false, configured: true, status: "not_connected" });
+  });
+
+  it("loads Quick setup and saves edits without overwriting newer web-only settings", async () => {
+    const latest = { ...context, preferred_hashtags: ["#new"], target_audience: "New collectors" };
+    jest.mocked(getAccountContext).mockResolvedValueOnce(context).mockResolvedValueOnce(latest);
+    const view = await render(
+      <SettingsScreen
+        email="creator@example.com"
+        accessToken="token"
+        onLogout={jest.fn()}
+        onAccountDeleted={jest.fn()}
+      />,
+    );
+
+    expect(await view.findByText("Reel / video")).toBeTruthy();
+    expect(view.getByText("English")).toBeTruthy();
+    expect(view.getByText("25–34")).toBeTruthy();
+    await fireEvent.press(view.getByRole("button", { name: "Choose Tone" }));
+    await fireEvent.press(view.getByRole("checkbox", { name: "Playful" }));
+    expect(view.getByRole("checkbox", { name: "Educational" })).toBeDisabled();
+    await fireEvent.press(view.getByRole("button", { name: "Done" }));
+    await fireEvent.press(view.getByRole("button", { name: "Choose Primary category" }));
+    await fireEvent.press(view.getByRole("radio", { name: "Other" }));
+    await fireEvent.changeText(view.getByLabelText("Primary category other value"), "Coin collecting");
+    await fireEvent.press(view.getByRole("button", { name: "Save settings" }));
+
+    expect(await view.findByText("Saved")).toBeTruthy();
+    expect(updateAccountContext).toHaveBeenCalledWith("token", {
+      ...latest,
+      tone_keys: ["warm", "direct", "playful"],
+      primary_category: "other",
+      primary_category_other: "Coin collecting",
+    });
+  });
   it("shows plain legal links at the bottom without an AI processing container", async () => {
     jest.mocked(getConnection).mockResolvedValue({
       connected: false,

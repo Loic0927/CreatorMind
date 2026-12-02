@@ -24,6 +24,7 @@ type UnifiedPickerProps = {
   otherValue?: string;
   onOtherValueChange?: (value: string) => void;
   otherPlaceholder?: string;
+  otherMaxLength?: number;
 };
 
 let openPicker: { id: symbol; close: () => void } | null = null;
@@ -47,6 +48,7 @@ export function UnifiedPicker({
   otherValue = "",
   onOtherValueChange,
   otherPlaceholder = "Please specify",
+  otherMaxLength,
 }: UnifiedPickerProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -140,6 +142,8 @@ export function UnifiedPicker({
           accessibilityLabel={`${label} other value`}
           value={otherValue}
           onChangeText={onOtherValueChange}
+          editable={!disabled}
+          maxLength={otherMaxLength}
           placeholder={otherPlaceholder}
           placeholderTextColor={token.muted}
           style={styles.other}

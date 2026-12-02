@@ -2,6 +2,7 @@ import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { API_BASE_URL } from "../config/environment";
 import {
+  AccountContext,
   AccountInsightsData,
   AIProcessingConsent,
   InstagramConnection,
@@ -73,6 +74,12 @@ export const deleteTrackedPost = (token: string, id: string) =>
 export const refreshTrackedPost = (token: string, id: string): Promise<TrackedPost> =>
   request<TrackedPost>(`/tracked-posts/${encodeURIComponent(id)}/refresh`, token, { method: "POST" });
 export const getAccountInsights = (token: string) => request<AccountInsightsData>("/insights/account", token);
+export const getAccountContext = (token: string) => request<AccountContext>("/auth/account-context", token);
+export const updateAccountContext = (token: string, context: AccountContext) =>
+  request<AccountContext>("/auth/account-context", token, {
+    method: "PATCH",
+    body: JSON.stringify(context),
+  });
 export const getAIProcessingConsent = (token: string) =>
   request<AIProcessingConsent>("/auth/ai-processing-consent", token);
 export const grantAIProcessingConsent = (token: string) =>
