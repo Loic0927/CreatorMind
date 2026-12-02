@@ -72,6 +72,53 @@ describe("HomeScreen platform switching", () => {
     expect(view.queryByLabelText("Instagram item")).toBeNull();
   });
 
+  it("keeps a tracked Instagram Reel visible and tappable after its thumbnail fails", async () => {
+    const reel: TrackedPost = {
+      ...instagramPost,
+      media: {
+        ...instagramPost.media,
+        media_type: "VIDEO",
+        caption: "Coin Reel",
+        thumbnail_url: "https://example.com/coin.jpg",
+      },
+    };
+    jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTrackedPosts).mockResolvedValue({ items: [reel] });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: false, configured: true, status: "not_connected" });
+    jest.mocked(getTikTokTrackedPosts).mockResolvedValue({ items: [] });
+    const onOpen = jest.fn();
+    const view = await render(<HomeScreen accessToken="token" onOpen={onOpen} onOpenTikTok={jest.fn()} />);
+
+    await fireEvent(await view.findByTestId("tracked-post-thumbnail"), "error");
+    expect(view.getByText("Coin Reel")).toBeTruthy();
+    expect(view.queryByTestId("tracked-post-thumbnail")).toBeNull();
+    expect(view.queryByText("No tracked Instagram posts yet.")).toBeNull();
+    await fireEvent.press(view.getByRole("button", { name: "Coin Reel" }));
+    expect(onOpen).toHaveBeenCalledWith(reel);
+  });
+
+  it("renders TikTok posts in rows of three with a visible fallback for missing thumbnails", async () => {
+    jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTrackedPosts).mockResolvedValue({ items: [] });
+    jest.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    jest.mocked(getTikTokTrackedPosts).mockResolvedValue({
+      items: Array.from({ length: 4 }, (_, index) => ({
+        id: `tracked-${index}`,
+        video_id: `video-${index}`,
+        caption: `TikTok clip ${index + 1}`,
+        created_at: "2026-11-02T00:00:00Z",
+      })),
+    });
+    const view = await render(<HomeScreen accessToken="token" onOpen={jest.fn()} onOpenTikTok={jest.fn()} />);
+    await view.findByText("No tracked Instagram posts yet.");
+    await fireEvent.press(view.getByRole("tab", { name: "TikTok" }));
+
+    const rows = view.getAllByTestId("tracked-post-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContainElement(view.getByText("TikTok clip 3"));
+    expect(rows[1]).toContainElement(view.getByText("TikTok clip 4"));
+  });
+
   it("switches platform inside Add a post and keeps media cards compact", async () => {
     jest.mocked(getConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
     jest.mocked(getTrackedPosts).mockResolvedValue({ items: [] });

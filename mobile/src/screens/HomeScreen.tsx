@@ -332,45 +332,17 @@ function InstagramPosts({
   onRemove: (post: TrackedPost) => void;
 }) {
   return (
-    <View style={styles.platformSection}>
-      <Text style={styles.platformTitle}>Instagram</Text>
-      {posts.length ? (
-        <View style={styles.postGrid}>
-          {posts.map((post) => {
-            const image = post.media.thumbnail_url || post.media.media_url;
-            return (
-              <View key={post.tracking.id} style={styles.postTile}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={post.media.caption || "Instagram post"}
-                  onPress={() => onOpen(post)}
-                  style={StyleSheet.absoluteFill}
-                >
-                  {image ? (
-                    <Image source={{ uri: image }} style={styles.postImage} />
-                  ) : (
-                    <View style={styles.postImage} />
-                  )}
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Remove tracked Instagram post"
-                  disabled={Boolean(deletingId)}
-                  onPress={() => onRemove(post)}
-                  style={styles.removeButton}
-                >
-                  <Text style={styles.removeText}>×</Text>
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
-      ) : (
-        <View style={styles.emptyPanel}>
-          <Text style={styles.empty}>No tracked Instagram posts yet.</Text>
-        </View>
-      )}
-    </View>
+    <TrackedPostGrid
+      platform="Instagram"
+      deleting={Boolean(deletingId)}
+      tiles={posts.map((post) => ({
+        id: post.tracking.id,
+        caption: post.media.caption,
+        image: post.media.thumbnail_url || (post.media.media_type !== "VIDEO" ? post.media.media_url : undefined),
+        onOpen: () => onOpen(post),
+        onRemove: () => onRemove(post),
+      }))}
+    />
   );
 }
 
@@ -386,41 +358,100 @@ function TikTokPosts({
   onRemove: (post: TikTokTrackedPost) => void;
 }) {
   return (
+    <TrackedPostGrid
+      platform="TikTok"
+      deleting={Boolean(deletingId)}
+      tiles={posts.map((post) => ({
+        id: post.id,
+        caption: post.caption,
+        image: post.thumbnail_url,
+        onOpen: () => onOpen(post),
+        onRemove: () => onRemove(post),
+      }))}
+    />
+  );
+}
+
+type PostTile = {
+  id: string;
+  caption?: string | null;
+  image?: string | null;
+  onOpen: () => void;
+  onRemove: () => void;
+};
+
+const postColumns = 3;
+const postGap = 6;
+
+function TrackedPostGrid({
+  platform,
+  tiles,
+  deleting,
+}: {
+  platform: DashboardPlatform;
+  tiles: PostTile[];
+  deleting: boolean;
+}) {
+  const rows = Array.from({ length: Math.ceil(tiles.length / postColumns) }, (_, index) =>
+    tiles.slice(index * postColumns, (index + 1) * postColumns),
+  );
+  return (
     <View style={styles.platformSection}>
-      <Text style={styles.platformTitle}>TikTok</Text>
-      {posts.length ? (
+      <Text style={styles.platformTitle}>{platform}</Text>
+      {rows.length ? (
         <View style={styles.postGrid}>
-          {posts.map((post) => (
-            <View key={post.id} style={styles.postTile}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={post.caption || "TikTok post"}
-                onPress={() => onOpen(post)}
-                style={StyleSheet.absoluteFill}
-              >
-                {post.thumbnail_url ? (
-                  <Image source={{ uri: post.thumbnail_url }} style={styles.postImage} />
-                ) : (
-                  <View style={styles.postImage} />
-                )}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Remove tracked TikTok post"
-                disabled={Boolean(deletingId)}
-                onPress={() => onRemove(post)}
-                style={styles.removeButton}
-              >
-                <Text style={styles.removeText}>×</Text>
-              </Pressable>
+          {rows.map((row) => (
+            <View key={row[0].id} style={styles.postRow} testID="tracked-post-row">
+              {row.map((tile) => (
+                <View key={tile.id} style={styles.postTile}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={tile.caption || `${platform} post`}
+                    onPress={tile.onOpen}
+                    style={styles.postContent}
+                  >
+                    <PostThumbnail key={tile.image} image={tile.image} label={tile.caption || `${platform} post`} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove tracked ${platform} post`}
+                    disabled={deleting}
+                    onPress={tile.onRemove}
+                    style={styles.removeButton}
+                  >
+                    <Text style={styles.removeText}>×</Text>
+                  </Pressable>
+                </View>
+              ))}
+              {Array.from({ length: postColumns - row.length }, (_, index) => (
+                <View key={`spacer-${index}`} style={styles.postColumn} />
+              ))}
             </View>
           ))}
         </View>
       ) : (
         <View style={styles.emptyPanel}>
-          <Text style={styles.empty}>No tracked TikTok posts yet.</Text>
+          <Text style={styles.empty}>No tracked {platform} posts yet.</Text>
         </View>
       )}
+    </View>
+  );
+}
+
+function PostThumbnail({ image, label }: { image?: string | null; label: string }) {
+  const [failed, setFailed] = useState(false);
+  return image && !failed ? (
+    <Image
+      testID="tracked-post-thumbnail"
+      source={{ uri: image }}
+      style={styles.postImage}
+      onError={() => setFailed(true)}
+    />
+  ) : (
+    <View style={styles.postFallback}>
+      <Text numberOfLines={2} style={styles.postFallbackText}>
+        {label}
+      </Text>
     </View>
   );
 }
@@ -461,9 +492,22 @@ const styles = StyleSheet.create({
   addButtonText: { color: colors.white, fontSize: 12, fontWeight: "800" },
   platformSection: { gap: 12 },
   platformTitle: { color: colors.ink, fontSize: 18, fontWeight: "900" },
-  postGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  postTile: { width: "32%", aspectRatio: 1, backgroundColor: colors.selected, overflow: "hidden" },
-  postImage: { width: "100%", height: "100%", backgroundColor: colors.lineStrong },
+  postGrid: { gap: postGap },
+  postRow: { flexDirection: "row", gap: postGap },
+  postColumn: { flex: 1 },
+  postTile: {
+    flex: 1,
+    minWidth: 0,
+    aspectRatio: 1,
+    borderWidth: 1,
+    borderColor: colors.checkboxBorder,
+    backgroundColor: colors.lineStrong,
+    overflow: "hidden",
+  },
+  postContent: { flex: 1 },
+  postImage: { width: "100%", height: "100%" },
+  postFallback: { flex: 1, justifyContent: "flex-end", padding: 8 },
+  postFallbackText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   removeButton: {
     position: "absolute",
     top: 6,
