@@ -21,10 +21,22 @@ def test_web_summary_source_snapshot_has_only_text_and_muted_note_contract():
     assert "first_24h_status" not in source and "milestone_hours" not in source
 
 
+def _assert_mobile_summary_card(source: str) -> None:
+    assert "constsummarySections=analysis?.summary?parseSummary(analysis.summary):null;" in source
+    assert (
+        '{analysis?.summary?(<Cardtitle="Summary">'
+        '{summarySections?(<Summarysection={summarySections}/>)'
+        ':(<Textstyle={styles.body}>{analysis.summary}</Text>)}</Card>'
+    ) in source
+
+
 def test_mobile_summary_source_snapshot_keeps_existing_card_and_muted_style():
     source = _compact("mobile/src/screens/TrackingReportScreen.tsx")
-    assert "{analysis?.summary?(" in source
-    assert '<Cardtitle="Summary"><Textstyle={styles.body}>{analysis.summary}</Text></Card>' in source
+    _assert_mobile_summary_card(source)
     assert 'analysis?.summary_status==="pending"' in source
     assert "Yoursummaryisbeingprepared." in source
     assert "first_24h_status" not in source and "milestone_hours" not in source
+
+
+def test_tiktok_mobile_summary_source_snapshot_renders_sections_and_raw_fallback():
+    _assert_mobile_summary_card(_compact("mobile/src/screens/TikTokTrackingReport.tsx"))

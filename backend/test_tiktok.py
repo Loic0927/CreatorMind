@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -8,8 +10,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend import tiktok_api
-from backend.services import tiktok
+from backend import auth, tiktok_api
+from backend.services import feedback, tiktok
 from backend.services.publishing import PublishInput, TikTokPublishingAdapter
 from backend.storage.models import TikTokConnection
 from backend.storage.sql_models import Base, UserRecord
@@ -29,6 +31,7 @@ def tiktok_environment(monkeypatch):
     now = datetime.now(UTC)
     with factory.begin() as session:
         session.add(UserRecord(id="user-1", email="creator@example.test", created_at=now, updated_at=now))
+    monkeypatch.setattr(auth, "session_factory", lambda: factory)
     monkeypatch.setattr(tiktok, "get_tiktok_repository", lambda: repository)
     monkeypatch.setattr(tiktok_api, "get_tiktok_repository", lambda: repository)
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_CLIENT_KEY", "sandbox-key")
@@ -152,29 +155,19 @@ def test_tracked_tiktok_post_stores_metrics_and_can_be_removed(tiktok_environmen
     assert tiktok_environment.tracked_posts("user-1") == []
 
 
-def test_tiktok_analysis_compares_official_metrics():
-    selected = {
-        "id": "selected",
-        "views": 300,
-        "likes": 30,
-        "comments": 4,
-        "shares": 6,
-        "engagement_rate": 13.3,
-        "published_at": datetime.now(UTC),
-    }
-    peers = [
-        {"id": "one", "views": 100, "likes": 10, "comments": 2, "shares": 2, "engagement_rate": 14.0},
-        {"id": "two", "views": 200, "likes": 20, "comments": 3, "shares": 3, "engagement_rate": 13.0},
-    ]
-
-    analysis = tiktok_api._tiktok_analysis(selected, [selected, *peers])
-
-    assert analysis["comparable"] is True
-    assert next(row for row in analysis["usual_ranges"] if row["metric"] == "views")["status"] == "above"
-    assert "300 views" in analysis["summary"]
+def _summary_sections(text):
+    labels = ["Diagnosis", "Evidence", "Hypothesis", "Experiment", "Measure", "Do not change"]
+    parts = re.split(r"(Diagnosis|Evidence|Hypothesis|Experiment|Measure|Do not change)\s*:", text, flags=re.I)
+    assert [label.lower() for label in parts[1::2]] == [label.lower() for label in labels]
+    assert all(part.strip() for part in parts[2::2])
+    return dict(zip(labels, (part.strip() for part in parts[2::2]), strict=True))
 
 
-def test_tiktok_summary_lists_weaker_and_other_stand_out_metrics():
+def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, tiktok_environment):
+    def unexpected_provider():
+        pytest.fail("Gemini must not be selected without AI consent")
+
+    monkeypatch.setattr(feedback, "_selection", unexpected_provider)
     selected = {
         "id": "selected",
         "views": 300,
@@ -182,17 +175,109 @@ def test_tiktok_summary_lists_weaker_and_other_stand_out_metrics():
         "comments": 4,
         "shares": 6,
         "engagement_rate": 10.0,
-        "published_at": datetime.now(UTC),
+        "published_at": datetime.now(UTC) - timedelta(days=3),
     }
     peers = [
         {"id": "one", "views": 100, "likes": 10, "comments": 2, "shares": 2, "engagement_rate": 14.0},
         {"id": "two", "views": 200, "likes": 20, "comments": 3, "shares": 3, "engagement_rate": 13.0},
     ]
 
-    analysis = tiktok_api._tiktok_analysis(selected, [selected, *peers])
+    analysis = tiktok_api._tiktok_analysis(selected, [selected, *peers], user_id="user-1")
 
-    assert "Also above the usual range: Likes, Shares, Comments." in analysis["summary"]
-    assert "Below the usual range: Engagement rate." in analysis["summary"]
+    assert analysis["comparable"] is True
+    assert analysis["comparable_count"] == 2
+    assert analysis["age_days"] == 3
+    assert analysis["media_format"] == "Video"
+    assert analysis["audience_comments"]["state"] == "unavailable"
+    assert [row["metric"] for row in analysis["stands_out"]] == ["views", "likes", "shares", "comments"]
+    assert [row["metric"] for row in analysis["weaker"]] == ["engagement_rate"]
+    assert len(analysis["usual_ranges"]) == 5
+    evidence = _summary_sections(analysis["summary"])["Evidence"]
+    assert "Views 300" in evidence
+    assert "Above the usual tracked-post range: Views, Likes, Shares, Comments." in evidence
+    assert "Below the usual tracked-post range: Engagement rate." in evidence
+
+
+@pytest.mark.parametrize("response", ["valid", "missing_section", "nested_label", "provider_error"])
+def test_tiktok_detail_uses_shared_gemini_pipeline(monkeypatch, tiktok_environment, response):
+    auth.set_ai_processing_consent("user-1", True)
+    post = tiktok_environment.track_post(
+        "user-1",
+        {"id": "coin", "title": "Coin", "view_count": 87, "like_count": 41, "comment_count": 10},
+    )
+    calls = []
+
+    def gemini(prompt, **kwargs):
+        calls.append(prompt)
+        facts_line, caption_line = prompt.splitlines()
+        (snapshot,) = json.loads(facts_line.removeprefix("FACTS_JSON="))
+        assert snapshot["evidence"]["metrics"] == [
+            {"label": "Views", "value": 87, "unit": ""},
+            {"label": "Likes", "value": 41, "unit": ""},
+            {"label": "Engagement rate", "value": 58.6, "unit": "%"},
+            {"label": "Comments", "value": 10, "unit": ""},
+        ]
+        assert snapshot["evidence"]["comparison_available"] is False
+        assert "but not comment text" in snapshot["evidence"]["audience_comments"]
+        assert '"post_caption":"Coin"' in caption_line
+        assert kwargs["response_schema"] == feedback.FEEDBACK_RESPONSE_SCHEMA
+        assert kwargs["system_instruction"] == feedback.FEEDBACK_SYSTEM_INSTRUCTION
+        assert "never invent" in kwargs["system_instruction"]
+        assert "image_bytes" not in kwargs
+        if response == "provider_error":
+            raise feedback.GeminiUpstreamError("provider temporarily unavailable")
+        payload = {
+            "diagnosis": "The coin post has no tracked-peer baseline.",
+            "evidence": [{"fact_id": snapshot["id"], "statement": "The video received 87 views and 10 comments."}],
+            "hypothesis": "Hypothesis: the opening may matter, but there is no comparison yet.",
+            "experiment": "Test a shorter opening on the next coin post.",
+            "measure": "Compare view counts at the same post age.",
+            "do_not_change": "Keep the topic the same.",
+        }
+        if response == "missing_section":
+            del payload["measure"]
+        if response == "nested_label":
+            payload["measure"] = "Experiment: use the same view count."
+        return json.dumps(payload)
+
+    provider = feedback.GeminiFeedbackProvider(generator=gemini)
+    monkeypatch.setattr(feedback, "GeminiFeedbackProvider", lambda: provider)
+
+    def unexpected_cache():
+        pytest.fail("TikTok must not use Instagram summary storage")
+
+    monkeypatch.setattr(feedback, "get_content_repository", unexpected_cache)
+
+    user = SimpleNamespace(id="user-1")
+    assert "analysis" not in tiktok_api.tracked_posts(user=user)["items"][0]
+    assert not calls
+    analysis = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
+    assert analysis["comparable"] is False
+    assert analysis["audience_comments"]["state"] == "unavailable"
+    sections = _summary_sections(analysis["summary"])
+    assert len(calls) == (2 if response == "provider_error" else 1)
+    if response == "valid":
+        assert sections["Diagnosis"] == "The coin post has no tracked-peer baseline."
+        assert sections["Evidence"] == "The video received 87 views and 10 comments."
+        assert tiktok_api.tracked_post(post["id"], user=user)["analysis"]["summary"] == analysis["summary"]
+        assert len(calls) == 2
+    else:
+        assert "not enough tracked-post data" in sections["Diagnosis"]
+
+
+@pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])
+def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics):
+    selected = {"id": "selected", **metrics}
+    analysis = tiktok_api._tiktok_analysis(selected, [selected, {"id": "peer", **metrics}], user_id="user-1")
+
+    assert analysis["comparable"] is False
+    assert analysis["comparable_count"] == 1
+    assert analysis["usual_ranges"] == []
+    evidence = _summary_sections(analysis["summary"])["Evidence"]
+    if metrics:
+        assert ("Views 0" if "views" in metrics else "Likes 1000000") in evidence
+    else:
+        assert "not yet available" in evidence
 
 
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):

@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, require_user
+from backend.services.feedback import generate_summary
 from backend.services.tiktok import (
     TikTokServiceError,
     build_authorization_url,
@@ -68,7 +69,56 @@ _TIKTOK_METRIC_LABELS = {
 }
 
 
-def _tiktok_analysis(selected: dict, items: list[dict]) -> dict:
+def _tiktok_summary_facts(selected: dict, ranges: list[dict], comment_message: str) -> list[dict]:
+    metrics = [
+        {
+            "label": _TIKTOK_METRIC_LABELS[metric],
+            "value": selected[metric],
+            "unit": "%" if metric == "engagement_rate" else "",
+        }
+        for metric in _TIKTOK_ANALYSIS_METRICS
+        if selected.get(metric) is not None
+    ]
+    facts = [
+        {
+            "id": "tiktok_public_metrics",
+            "type": "public_metric_snapshot",
+            "evidence": {
+                "platform": "TikTok",
+                "metrics": metrics,
+                "comparison_available": bool(ranges),
+                "audience_comments": comment_message,
+            },
+            "value": "available" if metrics else "unavailable",
+            "qualifies": True,
+        }
+    ]
+    if ranges:
+        facts.append(
+            {
+                "id": "tiktok_tracked_peer_comparison",
+                "type": "public_metric_comparison",
+                "evidence": {
+                    "basis": "Other tracked TikTok posts; comparisons are not matched by post age.",
+                    "comparisons": [
+                        {
+                            "label": _TIKTOK_METRIC_LABELS[row["metric"]],
+                            "status": row["status"],
+                            "usual_min": row["usual_min"],
+                            "usual_max": row["usual_max"],
+                            "peer_count": row["group_size"] - 1,
+                        }
+                        for row in ranges
+                    ],
+                },
+                "value": "available",
+                "qualifies": True,
+            }
+        )
+    return facts
+
+
+def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict:
     peers = [item for item in items if item["id"] != selected["id"]]
     ranges = []
     for metric in _TIKTOK_ANALYSIS_METRICS:
@@ -99,26 +149,13 @@ def _tiktok_analysis(selected: dict, items: list[dict]) -> dict:
                 "marker": max(0.0, min(100.0, marker)),
             }
         )
-    views = selected.get("views")
-    likes = selected.get("likes")
-    engagement = selected.get("engagement_rate")
-    summary = (
-        f"This TikTok has {views:,} views and {likes:,} likes with a {engagement:.1f}% engagement rate."
-        if views is not None and likes is not None and engagement is not None
-        else "TikTok public performance data is still being collected for this post."
+    comment_message = "TikTok Display API provides the public comment count, but not comment text."
+    summary = generate_summary(
+        user_id,
+        None,
+        _tiktok_summary_facts(selected, ranges, comment_message),
+        post_caption=selected.get("caption") or "",
     )
-    view_range = next((row for row in ranges if row["metric"] == "views"), None)
-    if view_range:
-        comparison = {"above": "above", "below": "below", "inside": "within"}[view_range["status"]]
-        summary += f" Its views are {comparison} the usual range across your other tracked TikTok posts."
-    # Views are described above; list the other metrics so the summary agrees with the Stands out / Weaker cards.
-    other_ranges = [row for row in ranges if row["metric"] != "views"]
-    above = [_TIKTOK_METRIC_LABELS[row["metric"]] for row in other_ranges if row["status"] == "above"]
-    below = [_TIKTOK_METRIC_LABELS[row["metric"]] for row in other_ranges if row["status"] == "below"]
-    if above:
-        summary += f" Also above the usual range: {', '.join(above)}."
-    if below:
-        summary += f" Below the usual range: {', '.join(below)}."
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:
@@ -134,7 +171,7 @@ def _tiktok_analysis(selected: dict, items: list[dict]) -> dict:
         "media_format": "Video",
         "audience_comments": {
             "state": "unavailable",
-            "message": "TikTok Display API provides the public comment count, but not comment text.",
+            "message": comment_message,
         },
     }
 
@@ -423,7 +460,7 @@ def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user
         items = repository.tracked_posts(user.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
-    return {**post, "analysis": _tiktok_analysis(post, items)}
+    return {**post, "analysis": _tiktok_analysis(post, items, user_id=user.id)}
 
 
 @router.post("/tracked/{tracked_id}/refresh")
@@ -450,7 +487,7 @@ def refresh_tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(requ
                 detail={"code": "tiktok_tracked_post_not_found", "message": "TikTok post was not found."},
             )
         items = repository.tracked_posts(user.id)
-        return {**refreshed, "analysis": _tiktok_analysis(refreshed, items)}
+        return {**refreshed, "analysis": _tiktok_analysis(refreshed, items, user_id=user.id)}
     except TikTokServiceError as exc:
         raise _service_error(exc) from None
     except TikTokRepositoryError:
