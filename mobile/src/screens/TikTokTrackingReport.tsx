@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LoadingAnimation } from "../components/LoadingAnimation";
+import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
@@ -85,34 +87,25 @@ export function TikTokTrackingReport({
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {loading ? (
           <Card>
-            <ActivityIndicator color={colors.sky} />
-            <Text style={styles.muted}>Loading tracked TikTok posts…</Text>
+            <LoadingAnimation label="Loading tracked TikTok posts…" />
           </Card>
         ) : posts.length ? (
-          posts.map((item) => (
-            <Pressable
-              key={item.id}
-              onPress={() => {
+          <AnalyzePostGrid
+            cards={posts.map((item) => ({
+              id: item.id,
+              caption: item.caption || "TikTok post",
+              image: item.thumbnail_url,
+              metrics: [
+                { label: "Views", value: count(item.views) },
+                { label: "Likes", value: count(item.likes) },
+                { label: "Engagement", value: rate(item.engagement_rate) },
+              ],
+              onPress: () => {
                 setPost(item);
                 setLoading(true);
-              }}
-              style={styles.card}
-            >
-              {item.thumbnail_url ? (
-                <Image source={{ uri: item.thumbnail_url }} style={styles.choiceImage} />
-              ) : (
-                <View style={styles.choiceImage} />
-              )}
-              <Text numberOfLines={2} style={styles.choiceText}>
-                {item.caption || "TikTok post"}
-              </Text>
-              <View style={styles.metrics}>
-                <Headline label="Views" value={count(item.views)} />
-                <Headline label="Likes" value={count(item.likes)} />
-                <Headline label="Engagement" value={rate(item.engagement_rate)} />
-              </View>
-            </Pressable>
-          ))
+              },
+            }))}
+          />
         ) : (
           <Card>
             <Text style={styles.muted}>Track a TikTok post first.</Text>
@@ -135,7 +128,7 @@ export function TikTokTrackingReport({
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {loading ? (
-        <ActivityIndicator color={colors.sky} />
+        <LoadingAnimation label="Analyzing your post" />
       ) : (
         <>
           <View style={styles.card}>
@@ -285,21 +278,17 @@ function Summary({ section }: { section: SummarySections }) {
           ))}
         </View>
       ) : null}
-      <View style={styles.summaryRow}>
-        <SummaryBlock title="Hypothesis" value={section.hypothesis} />
-        <SummaryBlock title="Experiment" value={section.experiment} />
-      </View>
-      <View style={styles.summaryRow}>
-        <SummaryBlock title="Measure" value={section.measure} />
-        <SummaryBlock title="Do not change" value={section.doNotChange} />
-      </View>
+      <SummaryBlock title="Hypothesis" value={section.hypothesis} />
+      <SummaryBlock title="Experiment" value={section.experiment} />
+      <SummaryBlock title="Measure" value={section.measure} />
+      <SummaryBlock title="Do not change" value={section.doNotChange} />
     </View>
   );
 }
 
 function SummaryBlock({ title, value, diagnosis = false }: { title: string; value: string; diagnosis?: boolean }) {
   return (
-    <View style={[styles.summaryBlock, !diagnosis && styles.summaryColumn, diagnosis && styles.diagnosisBlock]}>
+    <View style={[styles.summaryBlock, diagnosis && styles.diagnosisBlock]}>
       <Text style={styles.summaryLabel}>{title}</Text>
       <Text style={styles.body}>{value}</Text>
     </View>
@@ -329,8 +318,6 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   backText: { fontSize: 30, color: colors.ink },
-  choiceImage: { width: "100%", aspectRatio: 16 / 9, borderRadius: 14, backgroundColor: colors.lineStrong },
-  choiceText: { color: colors.ink, fontWeight: "900" },
   hero: { flexDirection: "row", gap: 12 },
   cover: { width: 86, height: 86, borderRadius: 12, backgroundColor: colors.lineStrong },
   heroText: { flex: 1 },
@@ -365,8 +352,6 @@ const styles = StyleSheet.create({
   },
   rangeValue: { width: 82, textAlign: "right", color: colors.muted, fontSize: 11 },
   summary: { gap: 12 },
-  summaryRow: { flexDirection: "row", gap: 12 },
-  summaryColumn: { flex: 1 },
   summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
   diagnosisBlock: { backgroundColor: colors.selected },
   summaryLabel: {

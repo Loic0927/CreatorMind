@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AiConsentModal } from "../components/AiConsentModal";
 import { ApiError, getAccountInsights, grantAIProcessingConsent, refreshTrackedPost } from "../services/api";
 import { AccountInsightsData, PerformancePost, TikTokTrackedPost } from "../types";
@@ -132,8 +133,7 @@ function InstagramInsightsScreen({
         <ScrollView contentContainerStyle={styles.content}>
           <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
           <View style={styles.loadingCard}>
-            <ActivityIndicator color={colors.sky} />
-            <Text style={styles.muted}>Preparing your insights</Text>
+            <LoadingAnimation label="Preparing your insights" />
           </View>
         </ScrollView>
         <AiConsentModal

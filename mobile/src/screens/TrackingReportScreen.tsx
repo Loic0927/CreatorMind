@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AiConsentModal } from "../components/AiConsentModal";
+import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import {
   ApiError,
   getTrackedPost,
@@ -138,38 +140,29 @@ function InstagramTrackingReport({
         <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
         {loading ? (
           <View style={styles.loadingCard}>
-            <ActivityIndicator color={colors.sky} />
-            <Text style={styles.muted}>Loading tracked posts…</Text>
+            <LoadingAnimation label="Loading tracked posts…" />
           </View>
         ) : posts.length === 0 ? (
           <View style={styles.card}>
             <Text style={styles.muted}>Track an Instagram post first.</Text>
           </View>
         ) : (
-          posts.map((item) => (
-            <Pressable
-              key={item.tracking.id}
-              onPress={() => {
+          <AnalyzePostGrid
+            cards={posts.map((item) => ({
+              id: item.tracking.id,
+              caption: item.media.caption || "Instagram post",
+              image: item.media.thumbnail_url || item.media.media_url,
+              metrics: [
+                { label: "Likes", value: count(item.latest?.likes) },
+                { label: "Reach", value: count(item.latest?.reach) },
+                { label: "Engagement", value: rate(item.latest?.engagement_rate) },
+              ],
+              onPress: () => {
                 setPost(item);
                 setLoading(true);
-              }}
-              style={styles.card}
-            >
-              {item.media.thumbnail_url || item.media.media_url ? (
-                <Image source={{ uri: item.media.thumbnail_url || item.media.media_url }} style={styles.choiceImage} />
-              ) : (
-                <View style={styles.choiceImage} />
-              )}
-              <Text numberOfLines={2} style={styles.choiceText}>
-                {item.media.caption || "Instagram post"}
-              </Text>
-              <View style={styles.choiceMetrics}>
-                <ChoiceMetric label="Likes" value={count(item.latest?.likes)} />
-                <ChoiceMetric label="Reach" value={count(item.latest?.reach)} />
-                <ChoiceMetric label="Engagement" value={rate(item.latest?.engagement_rate)} />
-              </View>
-            </Pressable>
-          ))
+              },
+            }))}
+          />
         )}
       </ScrollView>
     );
@@ -187,7 +180,7 @@ function InstagramTrackingReport({
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {loading ? (
-          <ActivityIndicator color={colors.sky} />
+          <LoadingAnimation label="Analyzing your post" />
         ) : (
           <>
             <View style={styles.card}>
@@ -306,14 +299,6 @@ function InstagramTrackingReport({
     </>
   );
 }
-function ChoiceMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.choiceMetric}>
-      <Text style={styles.choiceMetricValue}>{value}</Text>
-      <Text style={styles.muted}>{label}</Text>
-    </View>
-  );
-}
 function Summary({ section }: { section: SummarySections }) {
   return (
     <View style={styles.summary}>
@@ -331,20 +316,16 @@ function Summary({ section }: { section: SummarySections }) {
           </View>
         </View>
       ) : null}
-      <View style={styles.summaryRow}>
-        <SummaryBlock title="Hypothesis" value={section.hypothesis} />
-        <SummaryBlock title="Experiment" value={section.experiment} />
-      </View>
-      <View style={styles.summaryRow}>
-        <SummaryBlock title="Measure" value={section.measure} />
-        <SummaryBlock title="Do not change" value={section.doNotChange} />
-      </View>
+      <SummaryBlock title="Hypothesis" value={section.hypothesis} />
+      <SummaryBlock title="Experiment" value={section.experiment} />
+      <SummaryBlock title="Measure" value={section.measure} />
+      <SummaryBlock title="Do not change" value={section.doNotChange} />
     </View>
   );
 }
 function SummaryBlock({ title, value, diagnosis = false }: { title: string; value: string; diagnosis?: boolean }) {
   return (
-    <View style={[styles.summaryBlock, !diagnosis && styles.summaryColumn, diagnosis && styles.diagnosisBlock]}>
+    <View style={[styles.summaryBlock, diagnosis && styles.diagnosisBlock]}>
       <Text style={styles.summaryLabel}>{title}</Text>
       <Text style={styles.body}>{value}</Text>
     </View>
@@ -461,8 +442,6 @@ const styles = StyleSheet.create({
   cardBody: { gap: 12 },
   body: { color: colors.ink, lineHeight: 21 },
   summary: { gap: 12 },
-  summaryRow: { flexDirection: "row", gap: 12, alignItems: "stretch" },
-  summaryColumn: { flex: 1 },
   summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
   diagnosisBlock: { backgroundColor: colors.selected },
   summaryLabel: {
@@ -499,11 +478,6 @@ const styles = StyleSheet.create({
   },
   rangeValue: { width: 88, textAlign: "right", color: colors.muted, fontSize: 12 },
   error: { color: colors.danger },
-  choiceImage: { width: "100%", aspectRatio: 16 / 9, borderRadius: 14, backgroundColor: colors.selected },
-  choiceText: { fontWeight: "800", color: colors.ink },
-  choiceMetrics: { flexDirection: "row", gap: 8, paddingTop: 4 },
-  choiceMetric: { flex: 1 },
-  choiceMetricValue: { color: colors.ink, fontWeight: "900", fontSize: 15 },
   aiButton: {
     alignSelf: "flex-start",
     minHeight: 42,

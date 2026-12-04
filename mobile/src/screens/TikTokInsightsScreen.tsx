@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LoadingAnimation } from "../components/LoadingAnimation";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { UnifiedPicker } from "../components/UnifiedPicker";
 import { getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
@@ -120,8 +121,7 @@ export function TikTokInsightsScreen({
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {loading ? (
         <View style={styles.card}>
-          <ActivityIndicator color={colors.sky} />
-          <Text style={styles.muted}>Preparing your TikTok insights</Text>
+          <LoadingAnimation label="Preparing your TikTok insights" />
         </View>
       ) : !items.length ? (
         <View style={styles.card}>

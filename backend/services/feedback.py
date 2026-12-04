@@ -450,9 +450,13 @@ def _fact_statement(fact: dict[str, Any]) -> str:
         metrics = fact["evidence"]["metrics"]
         if not metrics:
             return "Public performance metrics are not yet available for this post."
-        return "Public metrics: " + ", ".join(
-            f"{metric['label']} {str(metric['value']).removesuffix('.0')}{metric['unit']}" for metric in metrics
-        ) + "."
+        return (
+            "Public metrics: "
+            + ", ".join(
+                f"{metric['label']} {str(metric['value']).removesuffix('.0')}{metric['unit']}" for metric in metrics
+            )
+            + "."
+        )
     if fact_type == "public_metric_comparison":
         comparisons = fact["evidence"]["comparisons"]
         groups = []

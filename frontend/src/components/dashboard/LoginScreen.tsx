@@ -72,7 +72,14 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
   const title = intent === "sign_up" ? "Create account" : "Sign in";
 
   return (
-    <main className="min-h-screen overflow-y-auto bg-canvas-gradient px-5 py-8 sm:px-8 sm:py-12">
+    <main className="relative min-h-screen overflow-y-auto bg-canvas-gradient px-5 py-8 sm:px-8 sm:py-12">
+      <Link
+        href="/"
+        className="absolute left-5 top-5 z-10 inline-flex items-center gap-2 rounded-full bg-white/90 px-4 py-2 text-sm font-bold text-primary shadow-soft hover:text-primary-hover sm:left-8 sm:top-8"
+      >
+        <span aria-hidden="true">←</span>
+        Back to homepage
+      </Link>
       <div className="mx-auto flex min-h-[calc(100vh-6rem)] max-w-2xl items-center justify-center py-8">
         <section className="w-full rounded-[1.75rem] border border-white/80 bg-white/95 px-6 py-8 shadow-float sm:px-12 sm:py-10">
           <Image

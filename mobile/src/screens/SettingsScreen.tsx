@@ -116,7 +116,7 @@ export function SettingsScreen({
     void WebBrowser.openBrowserAsync(legalUrl(path)).catch(() => setError("Could not open this page."));
   };
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Settings</Text>
       <View style={styles.card}>
         <Text style={styles.eyebrow}>Signed in as</Text>
@@ -132,12 +132,7 @@ export function SettingsScreen({
       </View>
       <QuickSetupCard key={accessToken} accessToken={accessToken} />
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      <InstagramAccountCard
-        connection={connection}
-        onConnect={connect}
-        onRefresh={load}
-        onDisconnect={confirmDisconnect}
-      />
+      <InstagramAccountCard connection={connection} onConnect={connect} onDisconnect={confirmDisconnect} />
       <TikTokAccountCard
         connection={tikTokConnection}
         onConnect={explainTikTokConnect}

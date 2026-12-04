@@ -25,8 +25,8 @@ def _assert_mobile_summary_card(source: str) -> None:
     assert "constsummarySections=analysis?.summary?parseSummary(analysis.summary):null;" in source
     assert (
         '{analysis?.summary?(<Cardtitle="Summary">'
-        '{summarySections?(<Summarysection={summarySections}/>)'
-        ':(<Textstyle={styles.body}>{analysis.summary}</Text>)}</Card>'
+        "{summarySections?(<Summarysection={summarySections}/>)"
+        ":(<Textstyle={styles.body}>{analysis.summary}</Text>)}</Card>"
     ) in source
 
 

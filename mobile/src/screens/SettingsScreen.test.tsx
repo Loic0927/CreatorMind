@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react-native";
+import { Alert } from "react-native";
 import { SettingsScreen } from "./SettingsScreen";
-import { getAccountContext, getConnection, getTikTokConnection, updateAccountContext } from "../services/api";
+import { connectInstagram, disconnectInstagram, getAccountContext, getConnection, getTikTokConnection, updateAccountContext } from "../services/api";
 import type { AccountContext } from "../types";
 
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(), maybeCompleteAuthSession: jest.fn() }));
@@ -59,14 +60,24 @@ describe("SettingsScreen", () => {
     await fireEvent.press(view.getByRole("button", { name: "Choose Primary category" }));
     await fireEvent.press(view.getByRole("radio", { name: "Other" }));
     await fireEvent.changeText(view.getByLabelText("Primary category other value"), "Coin collecting");
-    await fireEvent.press(view.getByRole("button", { name: "Save settings" }));
+    const about = view.getByLabelText("About This Account");
+    const audience = view.getByLabelText("Target Audience");
+    expect(about.props.maxLength).toBe(3000);
+    expect(audience.props.maxLength).toBe(2000);
+    await fireEvent.changeText(about, "Rare coin stories");
+    await fireEvent.changeText(view.getByLabelText("Preferred hashtags"), "##RARE coins!");
+    await fireEvent.press(view.getByRole("button", { name: "Add hashtag" }));
+    await fireEvent.press(view.getByRole("button", { name: "Remove #coins" }));
+    await fireEvent.press(view.getAllByRole("button", { name: "Save settings" })[0]);
 
-    expect(await view.findByText("Saved")).toBeTruthy();
+    expect(await view.findAllByText("Saved")).toHaveLength(2);
     expect(updateAccountContext).toHaveBeenCalledWith("token", {
       ...latest,
       tone_keys: ["warm", "direct", "playful"],
       primary_category: "other",
       primary_category_other: "Coin collecting",
+      about_this_account: "Rare coin stories",
+      preferred_hashtags: ["#RAREcoins"],
     });
   });
   it("shows plain legal links at the bottom without an AI processing container", async () => {
@@ -98,12 +109,14 @@ describe("SettingsScreen", () => {
     expect(view.getByRole("link", { name: "Terms" })).toBeTruthy();
   });
 
-  it("matches the connected TikTok account panel from web", async () => {
-    jest.mocked(getConnection).mockResolvedValue({
-      connected: false,
-      configured: true,
-      status: "not_connected",
-    });
+  it("matches the connected cards and offers mobile Instagram connection after logout", async () => {
+    const instagram = { connected: true, configured: true, username: "coins", account_type: "MEDIA_CREATOR", last_synced_at: "2026-12-01" };
+    jest.mocked(getConnection)
+      .mockResolvedValueOnce(instagram)
+      .mockResolvedValueOnce({ connected: false, configured: true, status: "not_connected" })
+      .mockResolvedValueOnce(instagram);
+    jest.mocked(disconnectInstagram).mockResolvedValue(undefined);
+    jest.mocked(connectInstagram).mockResolvedValue(undefined);
     jest.mocked(getTikTokConnection).mockResolvedValue({
       connected: true,
       configured: true,
@@ -122,9 +135,20 @@ describe("SettingsScreen", () => {
     );
 
     expect(await view.findByText("@creator")).toBeTruthy();
-    expect(view.getByText(/Last synced/)).toBeTruthy();
-    expect(view.getAllByText("Log out")).toHaveLength(2);
-    expect(view.queryByText("Disconnect")).toBeNull();
-    expect(view.queryByText("Refresh connection")).toBeNull();
+    expect(view.getByText("@coins")).toBeTruthy();
+    expect(view.queryByText(/Last synced|MEDIA_CREATOR|Reauthorize Instagram|Refresh connection/)).toBeNull();
+    expect(view.getAllByText("Log out")).toHaveLength(3);
+    const alert = jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => {
+      void buttons?.find((button) => button.style === "destructive")?.onPress?.();
+    });
+    try {
+      await fireEvent.press(view.getAllByRole("button", { name: "Log out" })[1]);
+      await fireEvent.press(await view.findByRole("button", { name: "Connect Instagram" }));
+      expect(disconnectInstagram).toHaveBeenCalledWith("token");
+      expect(connectInstagram).toHaveBeenCalledWith("token");
+      expect(await view.findByText("@coins")).toBeTruthy();
+    } finally {
+      alert.mockRestore();
+    }
   });
 });

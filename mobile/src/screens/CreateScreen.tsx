@@ -10,6 +10,7 @@ import { getAIProcessingConsent, grantAIProcessingConsent, publishPost } from ".
 import { CaptionGenerationError, generateCaption } from "../services/caption";
 import { CAPTION_MODE } from "../config/environment";
 import { Draft, InstagramConnection, MediaMimeType, SocialPlatform } from "../types";
+import { LoadingAnimation } from "../components/LoadingAnimation";
 import { colors } from "../theme/colors";
 
 const GOALS = [
@@ -326,6 +327,7 @@ export function CreateScreen({ draft, setDraft, connection, accessToken }: Props
             <Text style={styles.contextText}>Use account context</Text>
           </Pressable>
           <Button label={generating ? "Creating…" : "Create caption"} onPress={create} disabled={generating} />
+          {generating ? <LoadingAnimation label="Creating your post" /> : null}
         </View>
 
         {draft.hasResults ? (

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -36,6 +35,7 @@ import {
 } from "../types";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { Button } from "../components/ui";
+import { LoadingAnimation } from "../components/LoadingAnimation";
 import { colors } from "../theme/colors";
 
 const disconnectedTikTok: TikTokConnection = { connected: false, configured: false, status: "not_connected" };
@@ -224,8 +224,7 @@ export function HomeScreen({
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {loading ? (
           <View style={styles.loadingPanel}>
-            <ActivityIndicator color={colors.sky} />
-            <Text style={styles.empty}>Loading your account…</Text>
+            <LoadingAnimation label="Loading your account…" />
           </View>
         ) : platform === "Instagram" ? (
           !connection?.connected ? (
@@ -287,7 +286,7 @@ export function HomeScreen({
               }}
             />
           ) : mediaLoading ? (
-            <ActivityIndicator color={colors.sky} />
+            <LoadingAnimation />
           ) : availablePosts.length === 0 ? (
             <Text style={styles.empty}>
               {selectionPlatform === "TikTok" && !tikTokMedia.length
@@ -407,7 +406,6 @@ function TrackedPostGrid({
   );
   return (
     <View style={styles.platformSection}>
-      <Text style={styles.platformTitle}>{platform}</Text>
       {rows.length ? (
         <View style={styles.postGrid}>
           {rows.map((row) => (
@@ -502,7 +500,6 @@ const styles = StyleSheet.create({
   },
   addButtonText: { color: colors.white, fontSize: 12, fontWeight: "800" },
   platformSection: { gap: 12 },
-  platformTitle: { color: colors.ink, fontSize: 18, fontWeight: "900" },
   postGrid: { gap: postGap },
   postRow: { flexDirection: "row", gap: postGap },
   postColumn: { flex: 1 },

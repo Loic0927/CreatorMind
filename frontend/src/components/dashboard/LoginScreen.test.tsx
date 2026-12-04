@@ -80,7 +80,7 @@ describe("LoginScreen", () => {
     vi.mocked(requestCode).mockRejectedValue(new Error("No account exists for this email. Create one first."));
 
     render(<LoginScreen onLogin={vi.fn()} />);
-    expect(screen.queryByText("Back to homepage")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to homepage" })).toHaveAttribute("href", "/");
     expect(screen.queryByText(/Welcome back/)).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Email"), "missing@example.com");
