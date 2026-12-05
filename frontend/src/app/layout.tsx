@@ -16,6 +16,9 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "PostBridge",
   description: "Create, analyze and track social content across web and mobile",
+  other: {
+    "facebook-domain-verification": "3o9h7i6mb3pobl3648n5lwpukv2qwb",
+  },
   icons: {
     icon: {
       url: "/brand/logo.png",
