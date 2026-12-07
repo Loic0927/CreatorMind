@@ -20,9 +20,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text as sql_text
 
 from backend.auth import get_account_context, has_ai_processing_consent
-from backend.services import feedback
+from backend.services import feedback, post_diagnosis
 from backend.services.account_context import deserialize_account_context
-from backend.services.account_insights import _metrics, build_post_analysis, comparison_peer_snapshots
+from backend.services.account_insights import (
+    _format_key,
+    _latest,
+    _mature,
+    _metrics,
+    build_post_analysis,
+    comparison_peer_snapshots,
+)
 from backend.services.gemini import (
     GeminiConfigurationError,
     GeminiGeneration,
@@ -42,9 +49,9 @@ from backend.storage.database import session_factory
 from backend.storage.instagram_repository import get_instagram_repository
 from backend.storage.models import InsightTextCache, InstagramComment
 
-SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v3"
-COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v3"
-TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v3"
+SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v4"
+COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v4"
+TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v4"
 MEDIA_ANALYSIS_PROMPT_VERSION = "media-analysis-v1"
 HOOK_WINDOW_SECONDS = 3
 SECTIONS_MAX_OUTPUT_TOKENS = 4096
@@ -86,7 +93,10 @@ DIAGNOSTIC_FACT_IDS = {
     "total_watch_time",
     "metric_ratios",
     "media_analysis",
+    *post_diagnosis.HISTORY_FACT_IDS,
 }
+# Qualifying signals that carry too little information to require a citation.
+LOW_SIGNAL_DIAGNOSTICS = {("post_type", "like_driven"), ("rewatch", "normal"), ("total_watch_time", "available")}
 _MEDIA_LOCK = Lock()
 _MEDIA_IN_PROGRESS: set[str] = set()
 PEER_FACT_TYPES = {
@@ -121,15 +131,30 @@ COMMON_INSTRUCTIONS = (
     "Treat absent signals as unknown."
 )
 SUMMARY_INSTRUCTIONS = COMMON_INSTRUCTIONS + (
-    " Diagnose the signals of this post alone. Give a one-sentence verdict identifying the post type if known and "
-    "its central performance pattern. Write exactly three insights. In each insight state an observation linked to a "
-    "qualifying fact ID and explain what it may mean. Prioritize content_vs_retention, post_type, and retention. When "
-    "content_vs_retention qualifies, use it in an insight and explain the relationship between the observed content "
-    "and average watch time. Distinguish an average from the behavior of individual viewers. "
-    "Use may, suggests, or likely for interpretations about this post. Observations must be factual and must not "
-    "assert causation. Do not compare with other posts or list off the header metrics. In worked and improve, cite "
-    "one or two concrete items each. Focus improvements on this post's signals and propose one next-post test and "
-    "a supplied metric or signal to judge it. If media is unavailable, avoid claims about its contents. "
+    " Diagnose this post for its creator. The creator already sees the header metrics and a chart of each metric "
+    "against their usual range, so never restate a metric, ratio or rank by itself: every sentence must add an "
+    "interpretation they could not read off the screen. A sentence such as 'the post got 91 views and 56% engagement' "
+    "or 'likes were 45% of views' is a failure. "
+    "Give a one-sentence verdict naming the single most decision-relevant finding. "
+    "Write one to three insights, most important first. Fewer insights are better than filler. Each insight cites one "
+    "qualifying fact ID; the observation states the evidence in plain words and the meaning says what it reveals "
+    "about how the post was received and what the creator should do about it. "
+    "Priority: distribution_vs_resonance, interaction_profile signals with status far_above or far_below, "
+    "content_patterns, content_vs_retention, retention, rewatch. "
+    "When distribution_vs_resonance qualifies, cite it and say which side was the bottleneck: getting seen or landing "
+    "with the people who saw it. When reach is low and engagement is high, explain that engagement rate tends to run "
+    "high when few people see a post because those viewers skew toward people who already follow the creator. "
+    "In interaction_profile, expected is what the creator's own usual rate predicts at this post's size. Signals with "
+    "status too_few_to_judge are noise at this size: never present them as a weakness or as something to improve, "
+    "and mention one only to stop a likely misreading such as zero shares. "
+    "content_patterns are correlations across few posts: state the post counts and never present them as proof. "
+    "Keys ending in _pct are percentages and must be written with a % sign. "
+    "When content_vs_retention qualifies, explain the relationship between the key moment and average watch time, and "
+    "distinguish an average from individual viewers. Use may, suggests or likely for interpretations. Observations "
+    "must be factual and must not assert causation. "
+    "worked and improve: one or two concrete items each, tied to the diagnosis rather than generic advice. "
+    "next_test: one specific change for the next post plus the signal that would confirm or reject the diagnosis. "
+    "If media is unavailable, avoid claims about its contents. "
     "Write one hashtags_note based on the supplied usage and preferred tags. "
     "If no preferred tags are configured, say so. Use comments only as context if available."
 )
@@ -173,7 +198,7 @@ class SummaryDiagnosis(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     verdict: str = Field(min_length=1)
-    insights: list[DiagnosticInsight] = Field(min_length=3, max_length=3)
+    insights: list[DiagnosticInsight] = Field(min_length=1, max_length=3)
     worked: list[CitedStatement] = Field(min_length=1, max_length=2)
     improve: list[CitedStatement] = Field(min_length=1, max_length=2)
     next_test: str = Field(min_length=1)
@@ -320,7 +345,7 @@ def diagnostic_facts(
         ("comments", CONVERSATION_PCT, "conversation"),
     )
     ratios = {
-        f"{name}_per_{basis.removesuffix('s')}": _percentage(metrics.get(name), denominator)
+        f"{name}_per_{basis.removesuffix('s')}_pct": _percentage(metrics.get(name), denominator)
         for name, _, _ in thresholds
     }
     post_type = "unknown"
@@ -430,20 +455,50 @@ def post_context_facts(caption: str, raw_context: str) -> list[dict]:
     ]
 
 
+def _instagram_history_facts(selected: dict, items: list[dict], latest: Any, now: datetime) -> list[dict]:
+    media = selected["media"]
+    peers = comparison_peer_snapshots(selected, items, latest, _mature(media, now), now)
+    settled = feedback._aware(now) - timedelta(days=post_diagnosis.PATTERN_MIN_AGE_DAYS)
+    pattern_history = [
+        (str(item["media"].caption or ""), _metrics(snapshot))
+        for item in items
+        if item.get("tracking") is not None
+        and item["tracking"].id != selected["tracking"].id
+        and item.get("media") is not None
+        and _format_key(item["media"].media_type) == _format_key(media.media_type)
+        and feedback._aware(item["media"].published_at) <= settled
+        and (snapshot := _latest(item)) is not None
+    ]
+    return post_diagnosis.history_facts(
+        _metrics(latest),
+        [_metrics(snapshot) for snapshot in peers],
+        caption=str(media.caption or ""),
+        pattern_history=pattern_history,
+        tiktok=False,
+    )
+
+
 def build_summary_facts(
-    selected: dict, raw_context: str, comments: dict, media_analysis: dict | None = None
+    selected: dict,
+    raw_context: str,
+    comments: dict,
+    media_analysis: dict | None = None,
+    *,
+    items: list[dict] | None = None,
+    now: datetime | None = None,
 ) -> list[dict]:
     media = selected["media"]
     snapshots = feedback.ordered_snapshots(selected)
     latest = snapshots[-1]
     metrics = {name: getattr(latest, name, None) for name in METRICS}
+    history = _instagram_history_facts(selected, items or [], latest, now or datetime.now(UTC))
     age_hours = (feedback._aware(latest.captured_at) - feedback._aware(media.published_at)).total_seconds() / 3600
     ratios = {
         **{
-            f"{metric}_per_reach": _percentage(metrics[metric], metrics["reach"])
+            f"{metric}_per_reach_pct": _percentage(metrics[metric], metrics["reach"])
             for metric in ("likes", "comments", "saves", "shares", "views")
         },
-        **{f"{metric}_per_like": _percentage(metrics[metric], metrics["likes"]) for metric in ("saves", "shares")},
+        **{f"{metric}_per_like_pct": _percentage(metrics[metric], metrics["likes"]) for metric in ("saves", "shares")},
     }
     milestones = [
         {"hours": hours, **{name: getattr(snapshot, name, None) for name in ("views", "reach", "likes")}}
@@ -453,7 +508,14 @@ def build_summary_facts(
     growth = feedback.post_growth_facts(media, snapshots)
     media_analysis = media_analysis or _unavailable_media_fact("pending")
     return [
-        feedback._fact("post_metrics", "post_metrics", {**metrics, "age_hours": round(age_hours, 1)}, "", True),
+        feedback._fact(
+            "post_metrics",
+            "post_metrics",
+            {**metrics, "age_hours": round(age_hours, 1), "platform": "instagram"},
+            "",
+            True,
+        ),
+        *history,
         feedback._fact(
             "metric_ratios", "metric_ratios", ratios, "", any(value is not None for value in ratios.values())
         ),
@@ -578,6 +640,178 @@ def _hashtag_text(tags: dict) -> str:
     )
 
 
+def _rank_text(rank: int, group: int) -> str:
+    return f"#{rank} of {group}"
+
+
+def _count(value: int | float) -> str:
+    return f"{value:,}" if isinstance(value, int) else _display_number(value)
+
+
+def _distribution_text(fact: dict) -> dict[str, str]:
+    evidence = fact["evidence"]
+    size = evidence["size_metric"]
+    group = evidence["group_size"]
+    size_rank = _rank_text(evidence["size_rank"], group)
+    engagement_rank = _rank_text(evidence["engagement_rank"], group)
+    texts = {
+        "resonance_without_distribution": {
+            "verdict": "Strong response, weak distribution: the people who saw it engaged more than usual, "
+            "but it barely reached anyone new.",
+            "observation": f"Engagement ranked {engagement_rank} among your tracked posts, but {size} ranked {size_rank}.",
+            "meaning": "The content was not the weak point; the post stalled before it reached people who don't "
+            "already know you. A high engagement rate on a small audience mostly reflects followers seeing it, so "
+            "the number looks better than the outcome. What needs work is what a stranger sees first: the cover "
+            "frame, the opening line and how fast the topic is clear.",
+            "worked": f"The content held the people who saw it: engagement ranked {engagement_rank}.",
+            "improve": "Rework the first second for someone who doesn't follow you, with a cover frame and opening "
+            "line that state the topic immediately.",
+            "next_test": f"Post the same idea again with only a new opening. If {size} go up while engagement stays "
+            "in your top third, the opening was the bottleneck.",
+        },
+        "distribution_without_resonance": {
+            "verdict": "Wide reach, weak response: it got in front of more people than usual, but didn't land "
+            "with them.",
+            "observation": f"{size.capitalize()} ranked {size_rank} among your tracked posts, but engagement ranked "
+            f"{engagement_rank}.",
+            "meaning": "The opening and topic earned the view, but viewers reacted less than on your other posts. "
+            "That gap usually sits between what the first second promises and what the rest of the post delivers.",
+            "worked": f"The opening and topic earned attention: {size} ranked {size_rank}.",
+            "improve": "Make the payoff match what the first second promises, and get to it sooner.",
+            "next_test": "Keep this opening style on the next post and change only the payoff. Judge it by "
+            "engagement rate.",
+        },
+        "breakout": {
+            "verdict": "A breakout: top-third reach and top-third response at the same time.",
+            "observation": f"Both {size} ({size_rank}) and engagement ({engagement_rank}) ranked in the top third "
+            "of your tracked posts.",
+            "meaning": "Reach and response rarely rise together. When they do, it is the clearest template you have, "
+            "so change as little as possible on the follow-up.",
+            "worked": "Topic and packaging worked together: reach and engagement both ranked in your top third.",
+            "improve": "Don't change the format yet. Plan a direct follow-up on the same topic.",
+            "next_test": f"Post a follow-up on the same topic. If {size} lands in your top third again, it is a "
+            "repeatable format rather than a one-off.",
+        },
+        "miss": {
+            "verdict": "A topic miss: both reach and response were in the bottom third of your tracked posts.",
+            "observation": f"Both {size} ({size_rank}) and engagement ({engagement_rank}) ranked in the bottom third "
+            "of your tracked posts.",
+            "meaning": "When reach and response are both low, a small editing tweak is unlikely to be the issue. "
+            "Question the topic or format first.",
+            "worked": "It gives you a clean reference for a topic or format that didn't connect.",
+            "improve": "Change the topic before you change the editing.",
+            "next_test": f"Use this post's format with the topic of your best-performing post. If {size} recovers, "
+            "the topic was the issue.",
+        },
+    }
+    return texts[fact["value"]]
+
+
+INTERACTION_ABOVE = {
+    "comments": "Something in this post made people want to reply, which takes more than a like. Find the line or "
+    "moment that prompted it and reuse it on purpose.",
+    "shares": "People passed it on far more than usual. Shares put a post in front of people who don't follow you, "
+    "so this topic deserves a follow-up.",
+    "saves": "People kept it to come back to, which marks it as useful reference. A follow-up or series on the "
+    "same topic fits that signal.",
+    "likes": "Viewers approved of it more than usual, but likes are the lightest signal and say little about why.",
+}
+INTERACTION_BELOW = {
+    "comments": "Viewers watched but replied less than usual. The post may not have given them a question or a "
+    "claim to react to.",
+    "shares": "Fewer viewers passed it on than usual, which limits how far it travels beyond your followers. Ask "
+    "whether someone would send it to a specific friend.",
+    "saves": "Fewer viewers kept it for later than usual, so it read as a one-time watch rather than a reference.",
+    "likes": "Viewers reacted less than usual for the number of people who saw it.",
+}
+INTERACTION_ACTIONS = {
+    "far_above": {
+        "comments": (
+            "Turn the moment that drew replies into an explicit question near the end.",
+            "comments",
+        ),
+        "shares": ("Make the follow-up just as easy to send, with one clear, relatable point.", "shares"),
+        "saves": ("Put the reusable takeaway on the final frame so it is easy to save.", "saves"),
+        "likes": ("Add one clear reason to reply or share, so the approval turns into action.", "comments and shares"),
+    },
+    "far_below": {
+        "comments": ("End on a question or a claim that viewers can answer.", "comments"),
+        "shares": ("Build the post around one point someone would send to a friend.", "shares"),
+        "saves": ("Add a takeaway worth keeping, such as steps or a list, to the final frame.", "saves"),
+        "likes": ("Get to the payoff sooner so viewers react before they scroll.", "likes"),
+    },
+}
+
+
+def _interaction_signal(fact: dict, status: str) -> dict | None:
+    signals = [item for item in fact["evidence"]["signals"] if item["status"] == status]
+    if status == "far_above":
+        return max(signals, key=lambda item: item["multiple"] or float("inf"), default=None)
+    if status == "far_below":
+        return min(signals, key=lambda item: item["multiple"] or 0, default=None)
+    return min(signals, key=lambda item: (item["observed"], item["expected"]), default=None)
+
+
+def _interaction_insight(fact: dict, signal: dict, tiktok: bool) -> DiagnosticInsight:
+    basis = "view" if fact["evidence"]["basis"] == "views" else "account reached"
+    metric, observed, expected = signal["metric"], signal["observed"], _display_number(signal["expected"])
+    if signal["status"] == "too_few_to_judge":
+        base = fact["evidence"]["basis_value"]
+        return DiagnosticInsight(
+            fact_id="interaction_profile",
+            observation=f"At {_count(base)} {fact['evidence']['basis']}, your usual {metric} rate predicts about "
+            f"{expected} {metric}. This post had {observed}.",
+            meaning=f"That difference is too small to mean anything, so don't treat {metric} as a weakness of this post.",
+        )
+    if signal["status"] == "far_above":
+        meaning = INTERACTION_ABOVE[metric]
+        if tiktok and metric == "comments":
+            meaning += " TikTok's comment count includes your own replies, so check how many came from viewers."
+        observation = (
+            f"{observed} {metric}, where your usual rate of {_display_number(signal['usual_rate_pct'])}% per {basis} "
+            f"predicts about {expected}."
+        )
+    else:
+        meaning = INTERACTION_BELOW[metric]
+        observation = f"{observed} {metric}, where your usual rate predicts about {expected}."
+    return DiagnosticInsight(fact_id="interaction_profile", observation=observation, meaning=meaning)
+
+
+def _pattern_label(feature: str) -> str:
+    return "an @mention" if feature == "@mention" else feature
+
+
+def _pattern_insight(fact: dict) -> tuple[DiagnosticInsight, CitedStatement | None]:
+    size = fact["evidence"]["size_metric"]
+    pattern = fact["evidence"]["patterns"][0]
+    label = _pattern_label(pattern["feature"])
+    observation = (
+        f"Your other posts with {label} have a median of {_count(pattern['median_with'])} {size} "
+        f"({pattern['posts_with']} posts), against {_count(pattern['median_without'])} without it "
+        f"({pattern['posts_without']} posts)."
+    )
+    improve = None
+    if pattern["direction"] == "higher" and pattern["this_post_has_it"]:
+        meaning = (
+            "This post kept a pattern that goes with your stronger posts, so it is unlikely to explain this result."
+        )
+    elif pattern["direction"] == "higher":
+        meaning = (
+            "This post left it out. With this few posts it is a correlation, not proof, but it is the cheapest "
+            "thing to test next."
+        )
+        improve = _statement(
+            "content_patterns", f"Test {label} on the next post; it appears on your posts with more {size}."
+        )
+    else:
+        meaning = (
+            "This post used it, and your posts that use it have tended to reach fewer people. One post without it "
+            "would show whether it matters."
+        )
+        improve = _statement("content_patterns", f"Try one post without {label} and compare {size}.")
+    return DiagnosticInsight(fact_id="content_patterns", observation=observation, meaning=meaning), improve
+
+
 def summary_template(facts: list[dict]) -> InstagramSummarySections:
     def insight(fact_id: str, observation: str, meaning: str) -> DiagnosticInsight:
         return DiagnosticInsight(fact_id=fact_id, observation=observation, meaning=meaning)
@@ -587,9 +821,28 @@ def summary_template(facts: list[dict]) -> InstagramSummarySections:
     timing = _get(facts, "content_vs_retention")
     rewatch = _get(facts, "rewatch")
     discovery = _get(facts, "discovery_curve")
-    watch = _get(facts, "total_watch_time")
-    metrics = _get(facts, "post_metrics")["evidence"]
-    insights = []
+    distribution = _find(facts, "distribution_vs_resonance")
+    interaction = _find(facts, "interaction_profile")
+    patterns = _find(facts, "content_patterns")
+    tiktok = _get(facts, "post_metrics")["evidence"].get("platform") == "tiktok"
+    quadrant = _distribution_text(distribution) if distribution and distribution["qualifies"] else None
+    above = _interaction_signal(interaction, "far_above") if interaction else None
+    below = _interaction_signal(interaction, "far_below") if interaction else None
+    noise = _interaction_signal(interaction, "too_few_to_judge") if interaction else None
+    standout = above or below
+    insights: list[DiagnosticInsight] = []
+    improvements: list[CitedStatement] = []
+
+    if quadrant:
+        insights.append(insight("distribution_vs_resonance", quadrant["observation"], quadrant["meaning"]))
+    if standout:
+        insights.append(_interaction_insight(interaction, standout, tiktok))
+    if patterns and patterns["qualifies"]:
+        pattern_insight, pattern_improve = _pattern_insight(patterns)
+        insights.append(pattern_insight)
+        if pattern_improve:
+            improvements.append(pattern_improve)
+
     if timing["qualifies"]:
         key = timing["evidence"]["key_moment_seconds"]
         average = _display_number(timing["evidence"]["avg_watch_seconds"])
@@ -605,9 +858,10 @@ def summary_template(facts: list[dict]) -> InstagramSummarySections:
             after_average = timing["value"] == "payoff_after_average_exit"
             relation = "after" if after_average else "within"
             meaning = (
-                "Some viewers may miss the payoff. An earlier preview is worth testing."
+                "An average viewer has already left when the payoff arrives, so many people never see the best part. "
+                "Showing a preview of it in the opening is worth testing."
                 if after_average
-                else "The key moment falls within the average watch span, which makes its timing a useful baseline."
+                else "The key moment falls within the average watch span, so its timing is a useful baseline."
             )
             insights.append(
                 insight(
@@ -617,34 +871,13 @@ def summary_template(facts: list[dict]) -> InstagramSummarySections:
                 )
             )
 
-    type_signals = {
-        "share_driven": ("Shares", "shares", "The sharing signal suggests the format may be worth sending to others."),
-        "save_driven": ("Saves", "saves", "The saving signal suggests the post may offer something worth revisiting."),
-        "conversation": (
-            "Comments",
-            "comments",
-            "The comment count points to participation, while sentiment needs the actual replies.",
-        ),
-    }
-    if selected_type := type_signals.get(post_type["value"]):
-        label, key, meaning = selected_type
-        basis = post_type["evidence"]["basis"]
-        rate = post_type["evidence"][f"{key}_per_{basis.removesuffix('s')}"]
-        insights.append(insight("post_type", f"{label} were {rate:.1f}% of {basis}.", meaning))
-    elif post_type["value"] == "like_driven":
-        insights.append(
-            insight(
-                "post_type",
-                "The available counts show a like-driven pattern.",
-                "Likes are the clearest response in the available counts. Shares, saves and comments tell you more about how the post was used when those counts are available.",
-            )
-        )
-
     retention_meanings = {
-        "loops": "An average longer than the clip is consistent with repeat playback.",
-        "strong": "The average watch span covers much of the clip, which is useful for judging the pacing.",
-        "moderate": "The clip held some attention, and the timing of the main payoff is worth checking.",
-        "early_drop": "The opening or time to payoff may be worth testing.",
+        "loops": "An average longer than the clip means viewers replayed it, which is one of the strongest signals "
+        "a video can send.",
+        "strong": "Most viewers stayed for most of the clip, so the pacing held. Look at reach and response for the "
+        "next improvement.",
+        "moderate": "Viewers stayed for part of the clip. Check where the main payoff sits against that average.",
+        "early_drop": "Most viewers left early, so the opening or the time to the payoff is the first thing to test.",
     }
     if retention["qualifies"]:
         ratio = retention["evidence"]["watch_ratio_pct"]
@@ -655,94 +888,78 @@ def summary_template(facts: list[dict]) -> InstagramSummarySections:
                 retention_meanings[retention["value"]],
             )
         )
-    if rewatch["qualifies"]:
+    if rewatch["qualifies"] and rewatch["value"] == "rewatched":
         multiplier = rewatch["evidence"]["views_per_reach"]
         insights.append(
             insight(
                 "rewatch",
-                f"The post recorded {multiplier:.1f} views per account reached.",
-                "Repeat views may be part of the viewing pattern."
-                if rewatch["value"] == "rewatched"
-                else "The view-to-reach ratio shows little evidence of repeat viewing.",
+                f"Each account reached watched it {multiplier:.1f} times on average.",
+                "People came back to it or replayed it, which suggests the post rewards a second look.",
             )
         )
+    if noise and not quadrant and not standout:
+        insights.append(_interaction_insight(interaction, noise, tiktok))
+    if not interaction or not interaction["qualifies"]:
+        type_signals = {
+            "share_driven": (
+                "Shares",
+                "shares",
+                "People passed it on more than they commented, so the topic is easy to send to someone.",
+            ),
+            "save_driven": (
+                "Saves",
+                "saves",
+                "People kept it for later more than they commented, so it reads as reference material.",
+            ),
+            "conversation": (
+                "Comments",
+                "comments",
+                "Viewers replied rather than just liking, so something in it invited a response.",
+            ),
+        }
+        if selected_type := type_signals.get(post_type["value"]):
+            label, key, meaning = selected_type
+            basis = post_type["evidence"]["basis"]
+            rate = post_type["evidence"][f"{key}_per_{basis.removesuffix('s')}_pct"]
+            insights.append(insight("post_type", f"{label} were {rate:.1f}% of {basis}.", meaning))
     if discovery["qualifies"]:
         discovery_notes = {
             "front_loaded": (
-                "Most recorded views arrived early.",
-                "The first-day performance represents most of the observed discovery.",
-            ),
-            "steady": (
-                "Views accumulated both early and later.",
-                "The first-day snapshot captures only part of the discovery pattern.",
+                "Most recorded views arrived in the first day.",
+                "Discovery stopped early, so the first day decided this post's result.",
             ),
             "long_tail": (
                 "A large share of recorded views arrived after the first day.",
-                "The later snapshot matters for judging how discovery developed.",
+                "It kept being found after launch, which suggests a topic people search for or return to.",
             ),
             "still_growing": (
                 "The post was still accumulating attention across the available snapshots.",
-                "A later snapshot can show whether attention is sustained.",
-            ),
-            "levelled_off": (
-                "Growth has levelled off across the available snapshots.",
-                "The latest totals offer a more stable snapshot of this post.",
+                "Its result is not settled yet, so judge it again after the next snapshot.",
             ),
         }
         if discovery_note := discovery_notes.get(discovery["value"]):
             insights.append(insight("discovery_curve", *discovery_note))
-    if watch["qualifies"]:
-        insights.append(
-            insight(
-                "total_watch_time",
-                f"The post accumulated {watch['evidence']['minutes']:.1f} minutes of watch time.",
-                "This represents viewing volume across plays. Average watch time helps you interpret how long each play held attention.",
+    if len(insights) < 2 and distribution and not distribution["qualifies"]:
+        compared = distribution["evidence"].get("posts_compared")
+        required = distribution["evidence"].get("posts_required")
+        if compared is not None and required is not None and compared < required:
+            insights.append(
+                insight(
+                    "post_metrics",
+                    f"There is not enough tracked history to diagnose this post yet: {compared} of the {required} "
+                    "posts needed have metrics to compare.",
+                    "Without history, a single post's numbers can't show whether reach or response held it back, so "
+                    "track a few more posts before reading much into this one.",
+                )
             )
-        )
-
-    data_observations = (
-        (
-            "views",
-            "The snapshot includes a view count.",
-            "Views track play volume. Reach and watch time, when available, give it more context.",
-        ),
-        (
-            "likes",
-            "The snapshot includes likes.",
-            "Likes measure a direct response. Shares and saves can help clarify what people do with the post.",
-        ),
-        (
-            "comments",
-            "The snapshot includes a public comment count.",
-            "The count measures visible participation. Reading replies is needed to understand reactions.",
-        ),
-    )
-    for metric, observation, meaning in data_observations:
-        if metrics.get(metric) is not None:
-            insights.append(insight("post_metrics", observation, meaning))
-    if not retention["qualifies"]:
+    if not insights:
         insights.append(
             insight(
                 "post_metrics",
-                "A retention ratio is unavailable for this snapshot.",
-                "Use the available engagement signals to assess response until video length and average watch time are both available.",
+                "This post's signals sit within its usual pattern.",
+                "Nothing here points to a specific change, so keep the format and vary one thing on the next post.",
             )
         )
-    if not discovery["qualifies"]:
-        insights.append(
-            insight(
-                "post_metrics",
-                "There is no usable first-day curve in these snapshots.",
-                "A later snapshot can help tell continued discovery from an early burst.",
-            )
-        )
-    insights.append(
-        insight(
-            "post_metrics",
-            "Some performance measures are unavailable.",
-            "Treat the available signals as partial evidence and review the missing metrics when they are collected.",
-        )
-    )
 
     verdicts = {
         "share_driven": "Sharing is this post's clearest interaction signal",
@@ -751,39 +968,56 @@ def summary_template(facts: list[dict]) -> InstagramSummarySections:
         "like_driven": "Likes are this post's clearest interaction signal",
         "unknown": "The available metrics give a partial view of this post",
     }
-    verdict = f"{verdicts[post_type['value']]}."
-    if timing["value"] == "payoff_after_average_exit":
-        verdict = f"{verdicts[post_type['value']]}, and the main payoff comes after the average watch span."
-    elif retention["value"] == "early_drop":
-        verdict = f"{verdicts[post_type['value']]}, with a short average watch span."
+    if quadrant:
+        verdict = quadrant["verdict"]
+    elif above:
+        multiple = f"about {_display_number(above['multiple'])} times" if above["multiple"] else "far more than"
+        verdict = (
+            f"{above['metric'].capitalize()} are the standout: {multiple} what your usual rate predicts at this size."
+        )
+    elif below:
+        verdict = f"{below['metric'].capitalize()} fell well short of what your usual rate predicts at this size."
+    else:
+        verdict = f"{verdicts[post_type['value']]}."
+        if timing["value"] == "payoff_after_average_exit":
+            verdict = f"{verdicts[post_type['value']]}, and the main payoff comes after the average watch span."
+        elif retention["value"] == "early_drop":
+            verdict = f"{verdicts[post_type['value']]}, with a short average watch span."
 
-    if timing["value"] in {"payoff_after_average_exit", "weak_hook_signal"} or retention["value"] == "early_drop":
+    size = distribution["evidence"]["size_metric"] if distribution else "views"
+    if quadrant:
+        worked = _statement("distribution_vs_resonance", quadrant["worked"])
+        improvements.insert(0, _statement("distribution_vs_resonance", quadrant["improve"]))
+        next_test = quadrant["next_test"]
+    elif standout:
+        action, measure = INTERACTION_ACTIONS[standout["status"]][standout["metric"]]
+        worked = (
+            _statement("interaction_profile", f"{standout['metric'].capitalize()} beat what your usual rate predicts.")
+            if above
+            else _statement("post_metrics", "The post still gives a clear read on which reaction fell short.")
+        )
+        improvements.insert(0, _statement("interaction_profile", action))
+        next_test = f"Try this on the next post and check whether {measure} beat what your usual rate predicts."
+    elif timing["value"] in {"payoff_after_average_exit", "weak_hook_signal"} or retention["value"] == "early_drop":
         focus = "content_vs_retention" if timing["qualifies"] else "retention"
-        action = "Preview the key result in the opening frame."
-        measure = "average watch time relative to video duration"
-    elif post_type["value"] == "share_driven":
-        focus, action, measure = "post_type", "Show an example that can be understood out of context.", "share rate"
-    elif post_type["value"] == "save_driven":
-        focus, action, measure = "post_type", "Put a reusable takeaway on the closing frame.", "save rate"
+        worked = _statement("post_metrics", "The post gives a clear read on where viewers leave.")
+        improvements.insert(0, _statement(focus, "Show a preview of the key result in the opening frame."))
+        next_test = "Try this on the next post and use average watch time relative to video duration to judge it."
     else:
         focus = "post_type" if post_type["qualifies"] else "post_metrics"
-        action = "State the central takeaway in the opening frame."
-        measure = "comment rate" if post_type["value"] == "conversation" else "view count at the same post age"
-    worked = (
-        _statement("post_type", "Keep the main idea recognizable. The post generated a clear interaction signal.")
-        if post_type["qualifies"] and post_type["value"] != "like_driven"
-        else _statement("retention", "Keep the main payoff timing as a reference for the next edit.")
-        if timing["value"] == "payoff_within_watch"
-        else _statement(
-            "post_metrics", "Keep one element of the format stable so the next test is easier to interpret."
+        worked = (
+            _statement("retention", "Keep the main payoff timing as a reference for the next edit.")
+            if timing["value"] == "payoff_within_watch"
+            else _statement(focus, "Keep the format stable so the next change is easy to read.")
         )
-    )
+        improvements.insert(0, _statement(focus, "State the central takeaway in the opening frame."))
+        next_test = f"Try this on the next post and compare {size} at the same post age."
     return InstagramSummarySections(
         verdict=verdict,
         insights=insights[:3],
         worked=[worked],
-        improve=[_statement(focus, action)],
-        next_test=f"Try this change on the next post and use {measure} to judge it.",
+        improve=improvements[:2],
+        next_test=next_test,
         hashtags_note=_hashtag_text(_get(facts, "hashtags")["evidence"]),
         post_type=post_type["value"],
         comments_note=_comments_text(_get(facts, "comments")),
@@ -855,6 +1089,12 @@ FUTURE_PREDICTION = re.compile(
     r"\b(?:will|going to|guarantee[ds]?|promise[ds]?)\b|\blikely to (?:increase|improve|boost|raise|grow|reduce)\b",
     re.I,
 )
+NOISE_METRIC_WORDS = {
+    "shares": r"\bshar(?:e|es|ed|ing|eable)\b",
+    "comments": r"\bcomment(?:s|ed|ing)?\b|\brepl(?:y|ies)\b",
+    "saves": r"\bsav(?:e|es|ed|ing)\b",
+    "likes": r"\blikes\b",
+}
 OBSERVATION_CAUSAL = re.compile(r"\b(?:causes?|caused|drives?|drove|results? in|resulted in)\b", re.I)
 
 
@@ -885,9 +1125,26 @@ def validate_sections(
         insight_ids = {item.fact_id for item in result.insights}
         if "content_vs_retention" in qualifying and "content_vs_retention" not in insight_ids:
             return None, "missing_content_signal"
-        diagnostics = qualifying & DIAGNOSTIC_FACT_IDS
+        diagnostics = {
+            fact["id"]
+            for fact in facts
+            if fact["qualifies"]
+            and fact["id"] in DIAGNOSTIC_FACT_IDS - {"metric_ratios"}
+            and (fact["id"], fact["value"]) not in LOW_SIGNAL_DIAGNOSTICS
+        }
         if diagnostics and not insight_ids & diagnostics:
             return None, "missing_diagnostic_signal"
+        if "distribution_vs_resonance" in qualifying and "distribution_vs_resonance" not in insight_ids:
+            return None, "missing_distribution_signal"
+        interaction = _find(facts, "interaction_profile")
+        noise = {
+            item["metric"]
+            for item in (interaction["evidence"]["signals"] if interaction else [])
+            if item["status"] == "too_few_to_judge"
+        }
+        advice = " ".join([*(item.statement for item in result.improve), result.next_test])
+        if any(re.search(NOISE_METRIC_WORDS[metric], advice, re.I) for metric in noise):
+            return None, "noise_improvement"
 
     tags_fact = _find(facts, "hashtags")
     tags = tags_fact["evidence"] if tags_fact else {"used": [], "preferred": []}
@@ -909,6 +1166,7 @@ def validate_sections(
             result.audience_reaction = _comments_text(comments)
             data["audience_reaction"] = result.audience_reaction
 
+    history_available = bool(qualifying & post_diagnosis.HISTORY_FACT_IDS)
     numeric_facts = _number_facts(facts)
     supplied_numbers = feedback._fact_numbers(numeric_facts)
     for field, value in data.items():
@@ -924,7 +1182,7 @@ def validate_sections(
                     check_text = check_text.replace(f"#{tag}", " ")
             check_text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", check_text)
             check_text = re.sub(r"(?<=\d)(?=(?:ms|s|x|h|mins?|hrs?)\b)", " ", check_text, flags=re.I)
-            if is_summary and PEER_LANGUAGE.search(check_text):
+            if is_summary and not history_available and PEER_LANGUAGE.search(check_text):
                 return None, "peer_language"
             if (role == "observation" or not is_summary) and (
                 feedback.CAUSAL.search(check_text) or OBSERVATION_CAUSAL.search(check_text)
@@ -968,6 +1226,7 @@ def report_feedback(
     now: datetime,
     *,
     comments: list[InstagramComment] | None = None,
+    items: list[dict] | None = None,
 ) -> dict:
     eligible, available_at = summary_gate(selected, now)
     summary = comparison = None
@@ -1000,7 +1259,9 @@ def report_feedback(
                 media_fact = _cached_media_fact(
                     content.get_text_cache(user_id, f"media_analysis:{tracked_id}"), media_hash
                 )
-            facts = build_summary_facts(selected, get_account_context(user_id), observed_comments, media_fact)
+            facts = build_summary_facts(
+                selected, get_account_context(user_id), observed_comments, media_fact, items=items, now=now
+            )
             summary = summary_template(facts)
             if consented:
                 summary_status = "pending"
@@ -1470,7 +1731,7 @@ def refresh_instagram_feedback(
             media_analysis = get_media_analysis(user_id, tracked_id, selected["media"], consented=consented)
             if media_analysis is None:
                 continue
-            facts = build_summary_facts(selected, context, comments, media_analysis)
+            facts = build_summary_facts(selected, context, comments, media_analysis, items=items, now=now)
             retry = retry_template_fallback and (not tracked_post_id or tracked_post_id == tracked_id)
             summary = _generate_sections(
                 user_id,

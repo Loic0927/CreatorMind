@@ -1203,7 +1203,7 @@
               "$ref": "#/components/schemas/DiagnosticInsight"
             },
             "maxItems": 3,
-            "minItems": 3,
+            "minItems": 1,
             "title": "Insights",
             "type": "array"
           },

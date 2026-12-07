@@ -744,14 +744,14 @@ def test_tracked_detail_shows_saved_metrics_when_summary_cache_is_empty_or_old(m
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(text="Legacy summary.")
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert len(result["analysis"]["summary_sections"]["insights"]) == 3
+    assert 1 <= len(result["analysis"]["summary_sections"]["insights"]) <= 3
     assert result["analysis"]["summary_status"] == "pending"
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(
         text="", provider="none", prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION
     )
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert len(result["analysis"]["summary_sections"]["insights"]) == 3
+    assert 1 <= len(result["analysis"]["summary_sections"]["insights"]) <= 3
     assert result["analysis"]["summary_status"] == "pending"
 
 

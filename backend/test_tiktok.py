@@ -209,7 +209,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
         assert metrics["views"] == 87
         assert metrics["likes"] == 41
         assert metrics["engagement_rate"] == 58.6
-        assert instagram_feedback._get(facts, "metric_ratios")["evidence"]["likes_per_view"] == 47.1
+        assert instagram_feedback._get(facts, "metric_ratios")["evidence"]["likes_per_view_pct"] == 47.1
         assert not any(fact["id"] == "comparison_rows" for fact in facts)
         assert "image_bytes" not in kwargs
         calls.append(prompt)
@@ -229,7 +229,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     result = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)["analysis"]
     assert not calls
     assert result["summary_status"] == "pending"
-    assert len(result["summary_sections"]["insights"]) == 3
+    assert 1 <= len(result["summary_sections"]["insights"]) <= 3
 
     asyncio.run(tasks())
     assert len(calls) == (2 if response in {"missing_section", "unsupported_number"} else 1)
@@ -273,7 +273,7 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     assert analysis["comparable_count"] == 1
     assert analysis["usual_ranges"] == []
     evidence = analysis["summary_sections"]["insights"]
-    assert len(evidence) == 3
+    assert 1 <= len(evidence) <= 3
     assert all(item["meaning"] for item in evidence)
 
 

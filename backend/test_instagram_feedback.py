@@ -108,6 +108,9 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
     facts = {fact["id"]: fact for fact in report.build_summary_facts(selected, context, _comments())}
     assert set(facts) == {
         "post_metrics",
+        "distribution_vs_resonance",
+        "interaction_profile",
+        "content_patterns",
         "metric_ratios",
         "milestones",
         "growth_stage",
@@ -134,9 +137,9 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
     }
     assert facts["creator_context"]["evidence"]["untrusted_fields"]["account_theme"] == "Astronomy"
     assert facts["post_metrics"]["evidence"]["average_watch_time_ms"] == 3500
-    assert facts["metric_ratios"]["evidence"]["likes_per_reach"] == 10.0
-    assert facts["metric_ratios"]["evidence"]["views_per_reach"] == 120.0
-    assert facts["metric_ratios"]["evidence"]["saves_per_like"] == 4.0
+    assert facts["metric_ratios"]["evidence"]["likes_per_reach_pct"] == 10.0
+    assert facts["metric_ratios"]["evidence"]["views_per_reach_pct"] == 120.0
+    assert facts["metric_ratios"]["evidence"]["saves_per_like_pct"] == 4.0
     assert facts["milestones"]["evidence"]["checkpoints"][0]["likes"] == 100
     assert report.hashtag_evidence("#नमस्ते #नमस्ते #Straße #STRASSE", ())["used"] == ["नमस्ते", "strasse"]
     assert report.hashtag_evidence("#test", ())["preferred"] == []
@@ -382,7 +385,9 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     response = report.report_feedback(repository, "user", "selected", selected, analysis, False, NOW)
     assert response["comparison_feedback_status"] == "pending"
     report.refresh_instagram_feedback("user", "selected")
-    assert entries["user", "summary:selected"] is summary
+    # A new peer changes the history-aware diagnosis, so the summary is rebuilt.
+    summary = entries["user", "summary:selected"]
+    assert summary.provider == "template"
     result = report.report_feedback(repository, "user", "selected", selected, analysis, False, NOW)
     assert result["comparison_feedback_status"] == "ready"
     assert result["comparison_feedback"]["verdict"] == "mixed"
@@ -446,7 +451,7 @@ def test_post_type_thresholds_and_platform_denominator(metrics, tiktok, label):
     assert fact["value"] == label
     assert fact["evidence"]["basis"] == ("views" if tiktok else "likes")
     if tiktok:
-        assert fact["evidence"]["shares_per_view"] == metrics["shares"] / metrics["views"] * 100
+        assert fact["evidence"]["shares_per_view_pct"] == metrics["shares"] / metrics["views"] * 100
 
 
 @pytest.mark.parametrize(
@@ -572,7 +577,7 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
             retry_template_fallback=False,
             snapshot_identity=(selected["latest"].id,),
         )
-        assert len(result.insights) == 3
+        assert 1 <= len(result.insights) <= 3
         assert entries["user", "summary:selected"].provider == "gemini"
     assert downloads == [True]
     assert len(calls) == (3 if media_available else 2)
@@ -664,7 +669,7 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
     )
     assert statuses == [f"invalid:{failure}"] * 2
     assert entries["user", "summary:selected"].provider == "template"
-    assert len(result.insights) == 3 and all(item.meaning for item in result.insights)
+    assert 1 <= len(result.insights) <= 3 and all(item.meaning for item in result.insights)
     assert "Recorded metrics:" not in result.model_dump_json()
     assert any(item.fact_id == "retention" for item in result.insights)
 

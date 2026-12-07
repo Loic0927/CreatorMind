@@ -141,7 +141,7 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
                 "marker": max(0.0, min(100.0, marker)),
             }
         )
-    summary, pending = tiktok_summary(user_id, selected)
+    summary, pending = tiktok_summary(user_id, selected, items)
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:

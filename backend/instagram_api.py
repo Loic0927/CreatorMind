@@ -858,7 +858,15 @@ def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_us
     del analysis["summary"]
     analysis.update(
         report_feedback(
-            content, user_id, tracked_id, selected_for_analysis, analysis, consented, now, comments=comments
+            content,
+            user_id,
+            tracked_id,
+            selected_for_analysis,
+            analysis,
+            consented,
+            now,
+            comments=comments,
+            items=all_items,
         )
     )
     item = {
