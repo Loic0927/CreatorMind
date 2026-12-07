@@ -77,7 +77,10 @@ def _comments(consented=False, items=None):
         (1560, 1560, None, True),
     ],
 )
-def test_summary_gate_uses_publication_and_snapshot_age(age_minutes, capture_age_minutes, milestone, eligible):
+def test_summary_gate_uses_publication_and_snapshot_age(
+    monkeypatch, age_minutes, capture_age_minutes, milestone, eligible
+):
+    monkeypatch.setattr(report, "get_account_context", lambda _: "")
     published = NOW - timedelta(minutes=age_minutes)
     selected = _item(
         published=published, captured=published + timedelta(minutes=capture_age_minutes), milestone=milestone
@@ -88,7 +91,7 @@ def test_summary_gate_uses_publication_and_snapshot_age(age_minutes, capture_age
         SimpleNamespace(get_text_cache=lambda *_: None), "user", "selected", selected, analysis, False, NOW
     )
     assert response["summary_available_at"] == (published + timedelta(hours=24)).isoformat()
-    assert response["summary_status"] == ("pending" if eligible else "waiting_24h")
+    assert response["summary_status"] == ("ready" if eligible else "waiting_24h")
 
 
 def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
@@ -386,7 +389,8 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     )
     selected["snapshots"].append(new_snapshot)
     result = report.report_feedback(repository, "user", "selected", selected, analysis, False, NOW)
-    assert result["summary_status"] == "pending"
+    assert result["summary_status"] == "ready"
+    assert result["summary_sections"]["performance"]
     assert result["comparison_feedback"] is None
     report.refresh_instagram_feedback("user", "selected")
     assert entries["user", "summary:selected"].input_hash != summary.input_hash
@@ -461,3 +465,46 @@ def test_summary_keeps_unavailable_media_content_grounded_in_the_availability_fa
     assert report.validate_sections(payload, report.InstagramSummarySections, facts)
     payload["content"] += " The tutorial shows a presenter demonstrating the technique."
     assert not report.validate_sections(payload, report.InstagramSummarySections, facts)
+
+
+def test_audit_failure_does_not_prevent_summary_cache_from_becoming_ready(cache, monkeypatch):
+    entries, repository = cache
+    selected = _item(views=1956, reach=1575, engagement_rate=8.3)
+    selected["media"].caption = "A tutorial #Boost #2026"
+    facts = report.build_summary_facts(selected, "", _comments(consented=True))
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(report, "get_account_context", lambda _: "")
+    monkeypatch.setattr(
+        report,
+        "load_instagram_media_input",
+        lambda *_, **__: media_inputs.InstagramMediaInput(reason="download_failed"),
+    )
+
+    def provider_error(*_args, **_kwargs):
+        raise report.GeminiUpstreamError("Provider unavailable")
+
+    def audit_error(*_args, **_kwargs):
+        raise RuntimeError("Audit unavailable")
+
+    monkeypatch.setattr(report, "generate_gemini_content", provider_error)
+    monkeypatch.setattr(report.feedback, "_log", audit_error)
+    analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
+    pending = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
+    assert pending["summary_status"] == "pending"
+    assert "1956 views" in pending["summary_sections"]["headline"]
+
+    report._generate_sections(
+        "user",
+        "selected",
+        facts,
+        report.InstagramSummarySections,
+        consented=True,
+        retry_template_fallback=False,
+        summary_media=selected["media"],
+        snapshot_identity=(selected["latest"].id,),
+    )
+
+    result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
+    assert entries["user", "summary:selected"].provider == "template"
+    assert result["summary_status"] == "ready"
+    assert "#boost" in result["summary_sections"]["caption_hashtags"]

@@ -1315,6 +1315,67 @@ export interface components {
             /** Platforms */
             platforms: string[];
         };
+        /** TikTokAnalysis */
+        TikTokAnalysis: {
+            /** Age Days */
+            age_days: number;
+            /** Audience Comments */
+            audience_comments: {
+                [key: string]: string;
+            };
+            /** Comparable */
+            comparable: boolean;
+            /** Comparable Count */
+            comparable_count: number;
+            /**
+             * Media Format
+             * @constant
+             */
+            media_format: "Video";
+            /** Stands Out */
+            stands_out: components["schemas"]["TikTokRangeRow"][];
+            /** Summary */
+            summary: string;
+            summary_sections: components["schemas"]["InstagramSummarySections"];
+            /**
+             * Summary Status
+             * @enum {string}
+             */
+            summary_status: "pending" | "ready";
+            /** Usual Ranges */
+            usual_ranges: components["schemas"]["TikTokRangeRow"][];
+            /** Weaker */
+            weaker: components["schemas"]["TikTokRangeRow"][];
+        };
+        /** TikTokRangeRow */
+        TikTokRangeRow: {
+            /** Band End */
+            band_end: number;
+            /** Band Start */
+            band_start: number;
+            /** Group Size */
+            group_size: number;
+            /** Marker */
+            marker: number;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "views" | "likes" | "engagement_rate" | "shares" | "comments";
+            /** Rank */
+            rank: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "above" | "below" | "inside";
+            /** Usual Max */
+            usual_max: number;
+            /** Usual Min */
+            usual_min: number;
+            /** Value */
+            value: number;
+        };
         /** TikTokStatusRequest */
         TikTokStatusRequest: {
             /** Publish Id */
@@ -1324,6 +1385,39 @@ export interface components {
         TikTokTrackRequest: {
             /** Video Id */
             video_id: string;
+        };
+        /** TikTokTrackedDetail */
+        TikTokTrackedDetail: {
+            analysis: components["schemas"]["TikTokAnalysis"];
+            /** Caption */
+            caption: string;
+            /** Comments */
+            comments: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Engagement Rate */
+            engagement_rate: number | null;
+            /** Id */
+            id: string;
+            /** Likes */
+            likes: number | null;
+            /** Metrics Updated At */
+            metrics_updated_at: string | null;
+            /** Permalink */
+            permalink: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Shares */
+            shares: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Video Id */
+            video_id: string;
+            /** Views */
+            views: number | null;
         };
         /** TrackRequest */
         TrackRequest: {
@@ -2011,9 +2105,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TikTokTrackedDetail"];
                 };
             };
             /** @description Validation Error */
@@ -2081,9 +2173,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TikTokTrackedDetail"];
                 };
             };
             /** @description Validation Error */

@@ -4,6 +4,8 @@ import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
+import { PostSummarySections } from "../components/PostSummarySections";
+import { scheduleFeedbackRefresh } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
@@ -80,6 +82,18 @@ export function TikTokTrackingReport({
     onBack?.();
   };
 
+  const analysis = post?.analysis;
+  const summaryPending = analysis?.summary_status === "pending";
+  useEffect(() => {
+    if (!postId || !summaryPending || refreshing) return;
+    return scheduleFeedbackRefresh(
+      5_000,
+      () => getTikTokTrackedPost(accessToken, postId),
+      setPost,
+      (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+    );
+  }, [accessToken, postId, refreshing, summaryPending]);
+
   if (!post) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -115,8 +129,7 @@ export function TikTokTrackingReport({
     );
   }
 
-  const analysis = post.analysis;
-  const summarySections = analysis?.summary ? parseSummary(analysis.summary) : null;
+  const summarySections = !analysis?.summary_sections && analysis?.summary ? parseSummary(analysis.summary) : null;
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <PlatformNavigator value="TikTok" onChange={onPlatformChange} />
@@ -158,9 +171,11 @@ export function TikTokTrackingReport({
               <Headline label="Engagement" value={rate(post.engagement_rate)} />
             </View>
           </View>
-          {analysis?.summary ? (
+          {analysis?.summary_sections || analysis?.summary ? (
             <Card title="Summary">
-              {summarySections ? (
+              {analysis.summary_sections ? (
+                <PostSummarySections summary={analysis.summary_sections} />
+              ) : summarySections ? (
                 <Summary section={summarySections} />
               ) : (
                 <Text style={styles.body}>{analysis.summary}</Text>

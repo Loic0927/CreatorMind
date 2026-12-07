@@ -66,6 +66,8 @@ export type TikTokPostAnalysis = {
   comparable: boolean;
   comparable_count: number;
   summary: string;
+  summary_sections?: InstagramSummarySections;
+  summary_status?: "pending" | "ready";
   stands_out: TikTokAnalysisRow[];
   weaker: TikTokAnalysisRow[];
   usual_ranges: TikTokAnalysisRow[];

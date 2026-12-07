@@ -250,4 +250,31 @@ describe("TrackingReportScreen", () => {
     expect(view.getByText("Measure")).toBeTruthy();
     expect(view.getByText("Do not change")).toBeTruthy();
   });
+
+  it("prefers the shared structured Summary for TikTok while background generation runs", async () => {
+    const post = tikTokPost("Legacy summary.");
+    if (!post.analysis) throw new Error("Missing analysis fixture.");
+    post.analysis.summary_status = "pending";
+    post.analysis.summary_sections = {
+      headline: "The post recorded 1200 views.",
+      content: "Video content is unavailable through the TikTok Display API.",
+      performance: [
+        { fact_id: "post_metrics", statement: "The post recorded 80 likes." },
+        { fact_id: "metric_ratios", statement: "Likes were 6.7% of views." },
+      ],
+      caption_hashtags: "No preferred hashtags are set.",
+      audience_fit: "",
+      comments: "The public comment count is 4.",
+    };
+    jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+
+    const view = await render(
+      <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+    );
+    expect(await view.findByText("The post recorded 1200 views.")).toBeTruthy();
+    expect(view.getByText("Likes were 6.7% of views.")).toBeTruthy();
+    expect(view.getByText("Caption & hashtags")).toBeTruthy();
+    expect(view.queryByText("Legacy summary.")).toBeNull();
+    expect(view.getByText("Track at least two other TikTok posts to compare their usual ranges.")).toBeTruthy();
+  });
 });

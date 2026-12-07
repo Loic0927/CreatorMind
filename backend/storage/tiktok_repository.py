@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.storage.database import session_factory
 from backend.storage.models import TikTokConnection
-from backend.storage.sql_models import TikTokConnectionRecord, TikTokOAuthStateRecord, TikTokTrackedPostRecord
+from backend.storage.sql_models import (
+    InsightTextCacheRecord,
+    TikTokConnectionRecord,
+    TikTokOAuthStateRecord,
+    TikTokTrackedPostRecord,
+)
 
 
 class TikTokRepositoryError(RuntimeError):
@@ -275,6 +280,13 @@ class TikTokRepository:
                         TikTokTrackedPostRecord.id == tracked_id,
                     )
                 )
+                if result.rowcount:
+                    session.execute(
+                        delete(InsightTextCacheRecord).where(
+                            InsightTextCacheRecord.user_id == user_id,
+                            InsightTextCacheRecord.cache_key == f"tiktok_summary:{tracked_id}",
+                        )
+                    )
                 return bool(result.rowcount)
         except Exception:
             raise TikTokRepositoryError("TikTok post storage is unavailable.") from None

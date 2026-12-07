@@ -32,6 +32,18 @@ describe("TikTokPostTab", () => {
         comparable: false,
         comparable_count: 0,
         summary: "This TikTok is ready for review.",
+        summary_status: "pending",
+        summary_sections: {
+          headline: "The post recorded 1234 views.",
+          content: "Video content is unavailable through the TikTok Display API.",
+          performance: [
+            { fact_id: "post_metrics", statement: "The post recorded 120 likes." },
+            { fact_id: "metric_ratios", statement: "Likes were 9.7% of views." },
+          ],
+          caption_hashtags: "No preferred hashtags are set.",
+          audience_fit: "",
+          comments: "The public comment count is 4.",
+        },
         stands_out: [],
         weaker: [],
         usual_ranges: [],
@@ -48,7 +60,10 @@ describe("TikTokPostTab", () => {
 
     expect(await screen.findByText("1,234")).toBeInTheDocument();
     expect(screen.getByText("10.3%")).toBeInTheDocument();
-    expect(screen.getByText("This TikTok is ready for review.")).toBeInTheDocument();
+    expect(screen.getByText("The post recorded 1234 views.")).toBeInTheDocument();
+    expect(screen.getByText("Likes were 9.7% of views.")).toBeInTheDocument();
+    expect(screen.getByText("Caption & hashtags")).toBeInTheDocument();
+    expect(screen.queryByText("Audience fit")).not.toBeInTheDocument();
     expect(screen.getByText(/not comment text/i)).toBeInTheDocument();
   });
 

@@ -3,15 +3,16 @@
 import os
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, require_user
-from backend.services.feedback import generate_summary
+from backend.services.instagram_feedback import InstagramSummarySections
 from backend.services.tiktok import (
     TikTokServiceError,
     build_authorization_url,
@@ -32,12 +33,15 @@ from backend.services.tiktok import (
     token_expiry,
     verify_media_token,
 )
+from backend.services.tiktok_feedback import COMMENT_MESSAGE, refresh_tiktok_summary, tiktok_summary
 from backend.storage.models import TikTokConnection
 from backend.storage.oci_object_storage import OCIStorageConfigurationError, download_private_bytes
 from backend.storage.tiktok_repository import TikTokRepositoryError, get_tiktok_repository
 
 router = APIRouter(prefix="/api/tiktok", tags=["tiktok"])
 _TOKEN_REFRESH_LOCK = Lock()
+_METRICS_REFRESH_LOCK = Lock()
+_METRICS_REFRESH_USERS: set[str] = set()
 
 
 class TikTokStatusRequest(BaseModel):
@@ -46,6 +50,50 @@ class TikTokStatusRequest(BaseModel):
 
 class TikTokTrackRequest(BaseModel):
     video_id: str = Field(..., min_length=1, max_length=255)
+
+
+class TikTokRangeRow(BaseModel):
+    metric: Literal["views", "likes", "engagement_rate", "shares", "comments"]
+    value: float
+    usual_min: float
+    usual_max: float
+    status: Literal["above", "below", "inside"]
+    rank: int
+    group_size: int
+    band_start: float
+    band_end: float
+    marker: float
+
+
+class TikTokAnalysis(BaseModel):
+    comparable: bool
+    comparable_count: int
+    summary: str
+    summary_sections: InstagramSummarySections
+    summary_status: Literal["pending", "ready"]
+    stands_out: list[TikTokRangeRow]
+    weaker: list[TikTokRangeRow]
+    usual_ranges: list[TikTokRangeRow]
+    age_days: int
+    media_format: Literal["Video"]
+    audience_comments: dict[str, str]
+
+
+class TikTokTrackedDetail(BaseModel):
+    id: str
+    video_id: str
+    caption: str
+    thumbnail_url: str | None
+    permalink: str | None
+    published_at: datetime | None
+    likes: int | None
+    comments: int | None
+    shares: int | None
+    views: int | None
+    engagement_rate: float | None
+    metrics_updated_at: datetime | None
+    created_at: datetime
+    analysis: TikTokAnalysis
 
 
 def _service_error(exc: TikTokServiceError) -> HTTPException:
@@ -60,62 +108,6 @@ def _repository_error() -> HTTPException:
 
 
 _TIKTOK_ANALYSIS_METRICS = ("views", "likes", "engagement_rate", "shares", "comments")
-_TIKTOK_METRIC_LABELS = {
-    "views": "Views",
-    "likes": "Likes",
-    "engagement_rate": "Engagement rate",
-    "shares": "Shares",
-    "comments": "Comments",
-}
-
-
-def _tiktok_summary_facts(selected: dict, ranges: list[dict], comment_message: str) -> list[dict]:
-    metrics = [
-        {
-            "label": _TIKTOK_METRIC_LABELS[metric],
-            "value": selected[metric],
-            "unit": "%" if metric == "engagement_rate" else "",
-        }
-        for metric in _TIKTOK_ANALYSIS_METRICS
-        if selected.get(metric) is not None
-    ]
-    facts = [
-        {
-            "id": "tiktok_public_metrics",
-            "type": "public_metric_snapshot",
-            "evidence": {
-                "platform": "TikTok",
-                "metrics": metrics,
-                "comparison_available": bool(ranges),
-                "audience_comments": comment_message,
-            },
-            "value": "available" if metrics else "unavailable",
-            "qualifies": True,
-        }
-    ]
-    if ranges:
-        facts.append(
-            {
-                "id": "tiktok_tracked_peer_comparison",
-                "type": "public_metric_comparison",
-                "evidence": {
-                    "basis": "Other tracked TikTok posts; comparisons are not matched by post age.",
-                    "comparisons": [
-                        {
-                            "label": _TIKTOK_METRIC_LABELS[row["metric"]],
-                            "status": row["status"],
-                            "usual_min": row["usual_min"],
-                            "usual_max": row["usual_max"],
-                            "peer_count": row["group_size"] - 1,
-                        }
-                        for row in ranges
-                    ],
-                },
-                "value": "available",
-                "qualifies": True,
-            }
-        )
-    return facts
 
 
 def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict:
@@ -149,13 +141,7 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
                 "marker": max(0.0, min(100.0, marker)),
             }
         )
-    comment_message = "TikTok Display API provides the public comment count, but not comment text."
-    summary = generate_summary(
-        user_id,
-        None,
-        _tiktok_summary_facts(selected, ranges, comment_message),
-        post_caption=selected.get("caption") or "",
-    )
+    summary, pending = tiktok_summary(user_id, selected)
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:
@@ -163,7 +149,9 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
     return {
         "comparable": bool(ranges),
         "comparable_count": len(peers),
-        "summary": summary,
+        "summary": " ".join([summary.headline, *(item.statement for item in summary.performance)]),
+        "summary_sections": summary.model_dump(),
+        "summary_status": "pending" if pending else "ready",
         "stands_out": [row for row in ranges if row["status"] == "above"],
         "weaker": [row for row in ranges if row["status"] == "below"],
         "usual_ranges": ranges,
@@ -171,7 +159,7 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
         "media_format": "Video",
         "audience_comments": {
             "state": "unavailable",
-            "message": comment_message,
+            "message": COMMENT_MESSAGE,
         },
     }
 
@@ -397,35 +385,48 @@ def media(user: AuthenticatedUser = Depends(require_user)) -> dict:
 
 
 @router.get("/tracked")
-def tracked_posts(user: AuthenticatedUser = Depends(require_user)) -> dict:
+def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None) -> dict:
     try:
-        repository = get_tiktok_repository()
-        items = repository.tracked_posts(user.id)
+        items = get_tiktok_repository().tracked_posts(user.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
-    connection_value = stored_connection(user.id)
-    stale = [
-        item
-        for item in items
-        if item.get("metrics_updated_at") is None
-        or datetime.now(UTC) - item["metrics_updated_at"] > timedelta(minutes=15)
-    ]
-    if stale and connection_value and connection_value.status == "connected":
-        try:
-            videos = fetch_videos_by_ids(
-                access_token_for(connection_value),
-                [item["video_id"] for item in stale],
-            )
-            by_id = {str(item.get("id")): item for item in videos if item.get("id")}
-            for item in stale:
-                video = by_id.get(item["video_id"])
-                if video:
-                    repository.refresh_tracked_post(user.id, item["id"], video)
-            items = repository.tracked_posts(user.id)
-        except (TikTokServiceError, TikTokRepositoryError, HTTPException):
-            # Serve the last stored values when TikTok is temporarily unavailable.
-            pass
+    if background_tasks is not None and _stale_tiktok_posts(items):
+        background_tasks.add_task(_refresh_stale_tiktok_metrics, user.id)
     return {"items": items}
+
+
+def _stale_tiktok_posts(items: list[dict]) -> list[dict]:
+    cutoff = datetime.now(UTC) - timedelta(minutes=15)
+    return [item for item in items if item.get("metrics_updated_at") is None or item["metrics_updated_at"] < cutoff]
+
+
+def _refresh_stale_tiktok_metrics(user_id: str) -> None:
+    with _METRICS_REFRESH_LOCK:
+        if user_id in _METRICS_REFRESH_USERS:
+            return
+        _METRICS_REFRESH_USERS.add(user_id)
+    try:
+        repository = get_tiktok_repository()
+        connection_value = stored_connection(user_id)
+        if not connection_value or connection_value.status != "connected":
+            return
+        stale = _stale_tiktok_posts(repository.tracked_posts(user_id))[:20]
+        if not stale:
+            return
+        videos = fetch_videos_by_ids(
+            access_token_for(connection_value),
+            [item["video_id"] for item in stale],
+        )
+        by_id = {str(item.get("id")): item for item in videos if item.get("id")}
+        for item in stale:
+            if video := by_id.get(item["video_id"]):
+                repository.refresh_tracked_post(user_id, item["id"], video)
+    except (TikTokServiceError, TikTokRepositoryError, HTTPException):
+        # Existing metrics remain available while the provider is unavailable.
+        pass
+    finally:
+        with _METRICS_REFRESH_LOCK:
+            _METRICS_REFRESH_USERS.discard(user_id)
 
 
 @router.post("/tracked")
@@ -445,8 +446,10 @@ def track_post(payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(re
         raise _repository_error() from None
 
 
-@router.get("/tracked/{tracked_id}")
-def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user)) -> dict:
+@router.get("/tracked/{tracked_id}", response_model=TikTokTrackedDetail)
+def tracked_post(
+    tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+) -> dict:
     try:
         repository = get_tiktok_repository()
         post = repository.get_tracked_post(user.id, tracked_id)
@@ -460,11 +463,16 @@ def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user
         items = repository.tracked_posts(user.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
-    return {**post, "analysis": _tiktok_analysis(post, items, user_id=user.id)}
+    analysis = _tiktok_analysis(post, items, user_id=user.id)
+    if background_tasks is not None and analysis["summary_status"] == "pending":
+        background_tasks.add_task(refresh_tiktok_summary, user.id, tracked_id)
+    return {**post, "analysis": analysis}
 
 
-@router.post("/tracked/{tracked_id}/refresh")
-def refresh_tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user)) -> dict:
+@router.post("/tracked/{tracked_id}/refresh", response_model=TikTokTrackedDetail)
+def refresh_tracked_post(
+    tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+) -> dict:
     connection_value = active_connection(user.id)
     repository = get_tiktok_repository()
     try:
@@ -487,7 +495,10 @@ def refresh_tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(requ
                 detail={"code": "tiktok_tracked_post_not_found", "message": "TikTok post was not found."},
             )
         items = repository.tracked_posts(user.id)
-        return {**refreshed, "analysis": _tiktok_analysis(refreshed, items, user_id=user.id)}
+        analysis = _tiktok_analysis(refreshed, items, user_id=user.id)
+        if background_tasks is not None and analysis["summary_status"] == "pending":
+            background_tasks.add_task(refresh_tiktok_summary, user.id, tracked_id, retry_template_fallback=True)
+        return {**refreshed, "analysis": analysis}
     except TikTokServiceError as exc:
         raise _service_error(exc) from None
     except TikTokRepositoryError:

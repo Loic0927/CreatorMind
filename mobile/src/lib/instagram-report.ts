@@ -41,15 +41,26 @@ export function feedbackPollDelay(analysis?: PostAnalysisView) {
   return null;
 }
 
-export function scheduleFeedbackRefresh<T>(delay: number, load: () => Promise<T>, update: (value: T) => void) {
+export function scheduleFeedbackRefresh<T>(
+  delay: number,
+  load: () => Promise<T>,
+  update: (value: T) => void,
+  nextDelay: (value: T) => number | null,
+) {
+  const maxAttempts = 18;
+  let attempts = 0;
   let active = true;
   const poll = () => {
+    attempts += 1;
     void load().then(
       (value) => {
-        if (active) update(value);
+        if (!active) return;
+        update(value);
+        const interval = nextDelay(value);
+        if (interval !== null && attempts < maxAttempts) timer = setTimeout(poll, interval);
       },
       () => {
-        if (active) timer = setTimeout(poll, 30_000);
+        if (active && attempts < maxAttempts) timer = setTimeout(poll, 30_000);
       },
     );
   };

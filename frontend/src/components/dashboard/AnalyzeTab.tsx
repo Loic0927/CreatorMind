@@ -18,7 +18,7 @@ import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
-import type { CitedStatement } from "../../../../shared/api";
+import { FeedbackBlock, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import {
   comparisonUnavailableMessage,
   feedbackPollDelay,
@@ -33,31 +33,6 @@ const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const cover = (post: TrackedPost) => post.media.thumbnail_url || post.media.media_url;
-function FeedbackBlock({
-  label,
-  value,
-  highlighted = false,
-}: {
-  label?: string;
-  value: string | CitedStatement[];
-  highlighted?: boolean;
-}) {
-  return (
-    <div className={`rounded-xl p-4 ${highlighted ? "bg-selected" : "bg-subtle"}`}>
-      {label ? <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">{label}</p> : null}
-      {typeof value === "string" ? (
-        <p className={`text-sm text-ink ${label ? "mt-2" : ""}`}>{value}</p>
-      ) : (
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
-          {value.map(({ fact_id, statement }) => (
-            <li key={`${fact_id}-${statement}`}>{statement}</li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 export function AnalyzeTab({
   session,
   initialId,
@@ -185,11 +160,16 @@ export function AnalyzeTab({
   const analysis = post?.analysis;
   const summary = analysis?.summary_sections;
   const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
+  const pollDelay = feedbackPollDelay(analysis);
   useEffect(() => {
-    const delay = feedbackPollDelay(analysis);
-    if (!selectedId || delay === null || refreshing || deleted) return;
-    return scheduleFeedbackRefresh(delay, () => getTrackedPost(session, selectedId), setPost);
-  }, [analysis, deleted, refreshing, selectedId, session]);
+    if (!selectedId || pollDelay === null || refreshing || deleted) return;
+    return scheduleFeedbackRefresh(
+      pollDelay,
+      () => getTrackedPost(session, selectedId),
+      setPost,
+      (updated) => feedbackPollDelay(updated.analysis),
+    );
+  }, [pollDelay, deleted, refreshing, selectedId, session]);
 
   if (!selectedId) {
     return (
@@ -324,14 +304,7 @@ export function AnalyzeTab({
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
               {summary ? (
-                <div className="mt-3 space-y-3">
-                  <FeedbackBlock value={summary.headline} highlighted />
-                  <FeedbackBlock label="Content" value={summary.content} />
-                  <FeedbackBlock label="Performance" value={summary.performance} />
-                  <FeedbackBlock label="Caption & hashtags" value={summary.caption_hashtags} />
-                  {summary.audience_fit ? <FeedbackBlock label="Audience fit" value={summary.audience_fit} /> : null}
-                  <FeedbackBlock label="Comments" value={summary.comments} />
-                </div>
+                <PostSummarySections summary={summary} />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-muted">
                   {analysis.summary_status === "waiting_24h"

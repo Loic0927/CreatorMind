@@ -1674,6 +1674,155 @@
         "title": "PublishRequest",
         "type": "object"
       },
+      "TikTokAnalysis": {
+        "properties": {
+          "age_days": {
+            "title": "Age Days",
+            "type": "integer"
+          },
+          "audience_comments": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Audience Comments",
+            "type": "object"
+          },
+          "comparable": {
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "comparable_count": {
+            "title": "Comparable Count",
+            "type": "integer"
+          },
+          "media_format": {
+            "const": "Video",
+            "title": "Media Format",
+            "type": "string"
+          },
+          "stands_out": {
+            "items": {
+              "$ref": "#/components/schemas/TikTokRangeRow"
+            },
+            "title": "Stands Out",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "summary_sections": {
+            "$ref": "#/components/schemas/InstagramSummarySections"
+          },
+          "summary_status": {
+            "enum": [
+              "pending",
+              "ready"
+            ],
+            "title": "Summary Status",
+            "type": "string"
+          },
+          "usual_ranges": {
+            "items": {
+              "$ref": "#/components/schemas/TikTokRangeRow"
+            },
+            "title": "Usual Ranges",
+            "type": "array"
+          },
+          "weaker": {
+            "items": {
+              "$ref": "#/components/schemas/TikTokRangeRow"
+            },
+            "title": "Weaker",
+            "type": "array"
+          }
+        },
+        "required": [
+          "comparable",
+          "comparable_count",
+          "summary",
+          "summary_sections",
+          "summary_status",
+          "stands_out",
+          "weaker",
+          "usual_ranges",
+          "age_days",
+          "media_format",
+          "audience_comments"
+        ],
+        "title": "TikTokAnalysis",
+        "type": "object"
+      },
+      "TikTokRangeRow": {
+        "properties": {
+          "band_end": {
+            "title": "Band End",
+            "type": "number"
+          },
+          "band_start": {
+            "title": "Band Start",
+            "type": "number"
+          },
+          "group_size": {
+            "title": "Group Size",
+            "type": "integer"
+          },
+          "marker": {
+            "title": "Marker",
+            "type": "number"
+          },
+          "metric": {
+            "enum": [
+              "views",
+              "likes",
+              "engagement_rate",
+              "shares",
+              "comments"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "above",
+              "below",
+              "inside"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usual_max": {
+            "title": "Usual Max",
+            "type": "number"
+          },
+          "usual_min": {
+            "title": "Usual Min",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "metric",
+          "value",
+          "usual_min",
+          "usual_max",
+          "status",
+          "rank",
+          "group_size",
+          "band_start",
+          "band_end",
+          "marker"
+        ],
+        "title": "TikTokRangeRow",
+        "type": "object"
+      },
       "TikTokStatusRequest": {
         "properties": {
           "publish_id": {
@@ -1702,6 +1851,149 @@
           "video_id"
         ],
         "title": "TikTokTrackRequest",
+        "type": "object"
+      },
+      "TikTokTrackedDetail": {
+        "properties": {
+          "analysis": {
+            "$ref": "#/components/schemas/TikTokAnalysis"
+          },
+          "caption": {
+            "title": "Caption",
+            "type": "string"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "engagement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engagement Rate"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "metrics_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Updated At"
+          },
+          "permalink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "video_id": {
+            "title": "Video Id",
+            "type": "string"
+          },
+          "views": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Views"
+          }
+        },
+        "required": [
+          "id",
+          "video_id",
+          "caption",
+          "thumbnail_url",
+          "permalink",
+          "published_at",
+          "likes",
+          "comments",
+          "shares",
+          "views",
+          "engagement_rate",
+          "metrics_updated_at",
+          "created_at",
+          "analysis"
+        ],
+        "title": "TikTokTrackedDetail",
         "type": "object"
       },
       "TrackRequest": {
@@ -2860,9 +3152,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Tracked Post Api Tiktok Tracked  Tracked Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TikTokTrackedDetail"
                 }
               }
             },
@@ -2920,9 +3210,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refresh Tracked Post Api Tiktok Tracked  Tracked Id  Refresh Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TikTokTrackedDetail"
                 }
               }
             },

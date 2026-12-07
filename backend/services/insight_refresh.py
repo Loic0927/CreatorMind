@@ -101,17 +101,6 @@ def refresh_cached_insights(
                 )
 
     try:
-        account_insights = build_account_insights(items)
-        next_post_suggestion(
-            user_id,
-            _internal_posts(items, account_insights["performance_posts"]),
-            comments_by_tracking,
-            account_context=get_account_context(user_id),
-        )
-    except Exception as exc:  # pragma: no cover - provider-specific logging path
-        LOGGER.warning("suggestion_refresh_failed user_id=%s error_type=%s", user_id, type(exc).__name__)
-
-    try:
         refresh_summary_for_user(
             user_id,
             tracked_post_id,
@@ -124,3 +113,14 @@ def refresh_cached_insights(
             tracked_post_id,
             type(exc).__name__,
         )
+
+    try:
+        account_insights = build_account_insights(items)
+        next_post_suggestion(
+            user_id,
+            _internal_posts(items, account_insights["performance_posts"]),
+            comments_by_tracking,
+            account_context=get_account_context(user_id),
+        )
+    except Exception as exc:  # pragma: no cover - provider-specific logging path
+        LOGGER.warning("suggestion_refresh_failed user_id=%s error_type=%s", user_id, type(exc).__name__)

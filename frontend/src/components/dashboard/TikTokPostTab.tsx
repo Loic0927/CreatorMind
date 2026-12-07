@@ -11,6 +11,8 @@ import {
 import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { Card, PageTitle } from "@/components/dashboard/ui";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
+import { PostSummarySections } from "@/components/dashboard/PostSummarySections";
+import { scheduleFeedbackRefresh } from "@/lib/instagram-report";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -61,6 +63,17 @@ export function TikTokPostTab({
   };
 
   const analysis = post?.analysis;
+  const summaryPending = analysis?.summary_status === "pending";
+  useEffect(() => {
+    if (!summaryPending || refreshing || post?.id !== trackedId) return;
+    return scheduleFeedbackRefresh(
+      5_000,
+      () => getTikTokTrackedPost(session, trackedId),
+      setPost,
+      (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+    );
+  }, [post?.id, refreshing, session, summaryPending, trackedId]);
+
   return (
     <section className="mx-auto w-full max-w-[720px]">
       <div className="mb-5 flex items-center justify-between gap-3 md:mb-7">
@@ -112,10 +125,14 @@ export function TikTokPostTab({
               <Headline label="Engagement" value={formatRate(post.engagement_rate)} />
             </div>
           </Card>
-          {analysis?.summary ? (
+          {analysis?.summary_sections || analysis?.summary ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
+              {analysis.summary_sections ? (
+                <PostSummarySections summary={analysis.summary_sections} />
+              ) : (
+                <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
+              )}
             </Card>
           ) : null}
           {analysis?.comparable ? (

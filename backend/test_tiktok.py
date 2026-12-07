@@ -1,18 +1,20 @@
+import asyncio
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import BackgroundTasks
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend import auth, tiktok_api
-from backend.services import feedback, tiktok
+from backend.services import instagram_feedback, tiktok, tiktok_feedback
 from backend.services.publishing import PublishInput, TikTokPublishingAdapter
+from backend.storage import content_repository
 from backend.storage.models import TikTokConnection
 from backend.storage.sql_models import Base, UserRecord
 from backend.storage.tiktok_repository import TikTokRepository
@@ -34,6 +36,8 @@ def tiktok_environment(monkeypatch):
     monkeypatch.setattr(auth, "session_factory", lambda: factory)
     monkeypatch.setattr(tiktok, "get_tiktok_repository", lambda: repository)
     monkeypatch.setattr(tiktok_api, "get_tiktok_repository", lambda: repository)
+    monkeypatch.setattr(tiktok_feedback, "get_tiktok_repository", lambda: repository)
+    monkeypatch.setattr(content_repository, "session_factory", lambda: factory)
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_CLIENT_KEY", "sandbox-key")
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_CLIENT_SECRET", "sandbox-secret")
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_REDIRECT_URI", "https://api.example.test/api/tiktok/connect/callback")
@@ -155,19 +159,11 @@ def test_tracked_tiktok_post_stores_metrics_and_can_be_removed(tiktok_environmen
     assert tiktok_environment.tracked_posts("user-1") == []
 
 
-def _summary_sections(text):
-    labels = ["Diagnosis", "Evidence", "Hypothesis", "Experiment", "Measure", "Do not change"]
-    parts = re.split(r"(Diagnosis|Evidence|Hypothesis|Experiment|Measure|Do not change)\s*:", text, flags=re.I)
-    assert [label.lower() for label in parts[1::2]] == [label.lower() for label in labels]
-    assert all(part.strip() for part in parts[2::2])
-    return dict(zip(labels, (part.strip() for part in parts[2::2]), strict=True))
-
-
 def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, tiktok_environment):
-    def unexpected_provider():
+    def unexpected_provider(*_args, **_kwargs):
         pytest.fail("Gemini must not be selected without AI consent")
 
-    monkeypatch.setattr(feedback, "_selection", unexpected_provider)
+    monkeypatch.setattr(instagram_feedback, "generate_gemini_content", unexpected_provider)
     selected = {
         "id": "selected",
         "views": 300,
@@ -192,92 +188,101 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
     assert [row["metric"] for row in analysis["stands_out"]] == ["views", "likes", "shares", "comments"]
     assert [row["metric"] for row in analysis["weaker"]] == ["engagement_rate"]
     assert len(analysis["usual_ranges"]) == 5
-    evidence = _summary_sections(analysis["summary"])["Evidence"]
-    assert "Views 300" in evidence
-    assert "Above the usual tracked-post range: Views, Likes, Shares, Comments." in evidence
-    assert "Below the usual tracked-post range: Engagement rate." in evidence
+    summary = analysis["summary_sections"]
+    assert analysis["summary_status"] == "ready"
+    assert "Views 300" in summary["performance"][0]["statement"]
+    assert all("usual range" not in item["statement"] for item in summary["performance"])
 
 
-@pytest.mark.parametrize("response", ["valid", "missing_section", "nested_label", "provider_error"])
-def test_tiktok_detail_uses_shared_gemini_pipeline(monkeypatch, tiktok_environment, response):
+@pytest.mark.parametrize("response", ["valid", "missing_section", "unsupported_number", "provider_error"])
+def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeypatch, tiktok_environment, response):
     auth.set_ai_processing_consent("user-1", True)
     post = tiktok_environment.track_post(
         "user-1",
-        {"id": "coin", "title": "Coin", "view_count": 87, "like_count": 41, "comment_count": 10},
+        {"id": "coin", "title": "Coin #Tutorial", "view_count": 87, "like_count": 41, "comment_count": 10},
     )
     calls = []
 
     def gemini(prompt, **kwargs):
+        facts = json.loads(prompt.removeprefix("FACTS_JSON="))
+        metrics = instagram_feedback._get(facts, "post_metrics")["evidence"]
+        assert metrics["views"] == 87
+        assert metrics["likes"] == 41
+        assert metrics["engagement_rate"] == 58.6
+        assert instagram_feedback._get(facts, "metric_ratios")["evidence"]["likes_per_view"] == 47.1
+        assert not any(fact["id"] == "comparison_rows" for fact in facts)
+        assert kwargs["image_bytes"] is None
         calls.append(prompt)
-        facts_line, caption_line = prompt.splitlines()
-        (snapshot,) = json.loads(facts_line.removeprefix("FACTS_JSON="))
-        assert snapshot["evidence"]["metrics"] == [
-            {"label": "Views", "value": 87, "unit": ""},
-            {"label": "Likes", "value": 41, "unit": ""},
-            {"label": "Engagement rate", "value": 58.6, "unit": "%"},
-            {"label": "Comments", "value": 10, "unit": ""},
-        ]
-        assert snapshot["evidence"]["comparison_available"] is False
-        assert "but not comment text" in snapshot["evidence"]["audience_comments"]
-        assert '"post_caption":"Coin"' in caption_line
-        assert kwargs["response_schema"] == feedback.FEEDBACK_RESPONSE_SCHEMA
-        assert kwargs["system_instruction"] == feedback.FEEDBACK_SYSTEM_INSTRUCTION
-        assert "never invent" in kwargs["system_instruction"]
-        assert "image_bytes" not in kwargs
         if response == "provider_error":
-            raise feedback.GeminiUpstreamError("provider temporarily unavailable")
-        payload = {
-            "diagnosis": "The coin post has no tracked-peer baseline.",
-            "evidence": [{"fact_id": snapshot["id"], "statement": "The video received 87 views and 10 comments."}],
-            "hypothesis": "Hypothesis: the opening may matter, but there is no comparison yet.",
-            "experiment": "Test a shorter opening on the next coin post.",
-            "measure": "Compare view counts at the same post age.",
-            "do_not_change": "Keep the topic the same.",
-        }
+            raise instagram_feedback.GeminiUpstreamError("provider temporarily unavailable")
+        payload = instagram_feedback.summary_template(
+            facts,
+            consented=True,
+            is_video=True,
+            content_notice=tiktok_feedback.CONTENT_MESSAGE,
+        ).model_dump()
+        payload["headline"] = "The video received 87 recorded views."
         if response == "missing_section":
-            del payload["measure"]
-        if response == "nested_label":
-            payload["measure"] = "Experiment: use the same view count."
+            del payload["comments"]
+        if response == "unsupported_number":
+            payload["headline"] = "The video received 9000 recorded views."
         return json.dumps(payload)
 
-    provider = feedback.GeminiFeedbackProvider(generator=gemini)
-    monkeypatch.setattr(feedback, "GeminiFeedbackProvider", lambda: provider)
-
-    def unexpected_cache():
-        pytest.fail("TikTok must not use Instagram summary storage")
-
-    monkeypatch.setattr(feedback, "get_content_repository", unexpected_cache)
-
+    monkeypatch.setattr(instagram_feedback, "generate_gemini_content", gemini)
     user = SimpleNamespace(id="user-1")
-    assert "analysis" not in tiktok_api.tracked_posts(user=user)["items"][0]
+    tasks = BackgroundTasks()
+    result = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)["analysis"]
     assert not calls
-    analysis = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
-    assert analysis["comparable"] is False
-    assert analysis["audience_comments"]["state"] == "unavailable"
-    sections = _summary_sections(analysis["summary"])
-    assert len(calls) == (2 if response == "provider_error" else 1)
-    if response == "valid":
-        assert sections["Diagnosis"] == "The coin post has no tracked-peer baseline."
-        assert sections["Evidence"] == "The video received 87 views and 10 comments."
-        assert tiktok_api.tracked_post(post["id"], user=user)["analysis"]["summary"] == analysis["summary"]
-        assert len(calls) == 2
-    else:
-        assert "not enough tracked-post data" in sections["Diagnosis"]
+    assert result["summary_status"] == "pending"
+    assert "87 views" in result["summary_sections"]["headline"]
+    assert result["summary_sections"]["content"] == tiktok_feedback.CONTENT_MESSAGE
+
+    asyncio.run(tasks())
+    assert len(calls) == (1 if response in {"valid", "provider_error"} else 2)
+    cached = tiktok_api.tracked_post(post["id"], user=user, background_tasks=BackgroundTasks())["analysis"]
+    assert cached["summary_status"] == "ready"
+    assert cached["summary_sections"]["headline"] == (
+        "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["headline"]
+    )
+    assert cached["audience_comments"]["state"] == "unavailable"
+
+
+def test_tiktok_list_returns_saved_metrics_before_provider_refresh(monkeypatch, tiktok_environment):
+    post = tiktok_environment.track_post("user-1", {"id": "coin", "view_count": 40})
+    tiktok_environment.upsert_connection(
+        _connection(),
+        encrypted_access_token="access",
+        encrypted_refresh_token="refresh",
+    )
+    monkeypatch.setattr(tiktok_api, "_stale_tiktok_posts", lambda items: items)
+    monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
+    calls = []
+
+    def fetch(_token, ids):
+        calls.append(ids)
+        return [{"id": "coin", "view_count": 60}]
+
+    monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", fetch)
+    tasks = BackgroundTasks()
+    result = tiktok_api.tracked_posts(user=SimpleNamespace(id="user-1"), background_tasks=tasks)
+    assert result["items"][0]["views"] == 40
+    assert not calls
+    asyncio.run(tasks())
+    assert calls == [["coin"]]
+    assert tiktok_environment.get_tracked_post("user-1", post["id"])["views"] == 60
 
 
 @pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])
 def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics):
     selected = {"id": "selected", **metrics}
     analysis = tiktok_api._tiktok_analysis(selected, [selected, {"id": "peer", **metrics}], user_id="user-1")
-
-    assert analysis["comparable"] is False
+    assert not analysis["comparable"]
     assert analysis["comparable_count"] == 1
     assert analysis["usual_ranges"] == []
-    evidence = _summary_sections(analysis["summary"])["Evidence"]
-    if metrics:
-        assert ("Views 0" if "views" in metrics else "Likes 1000000") in evidence
-    else:
-        assert "not yet available" in evidence
+    evidence = analysis["summary_sections"]["performance"]
+    assert len(evidence) >= 2
+    expected = "Views 0" if "views" in metrics else "Likes 1000000" if "likes" in metrics else "No metric totals"
+    assert expected in evidence[0]["statement"]
 
 
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):

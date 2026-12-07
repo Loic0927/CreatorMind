@@ -856,7 +856,11 @@ def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_us
         now=now,
     )
     del analysis["summary"]
-    analysis.update(report_feedback(content, user_id, tracked_id, selected_for_analysis, analysis, consented, now))
+    analysis.update(
+        report_feedback(
+            content, user_id, tracked_id, selected_for_analysis, analysis, consented, now, comments=comments
+        )
+    )
     item = {
         **selected_for_analysis,
         "snapshots": list(reversed(selected_for_analysis.get("snapshots") or [])),

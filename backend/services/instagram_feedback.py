@@ -41,6 +41,7 @@ from backend.storage.models import InsightTextCache, InstagramComment
 
 SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v1"
 COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v1"
+TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v1"
 CONSENTED_TEMPLATE_MODEL = "deterministic-v1"
 NO_CONSENT_TEMPLATE_MODEL = "deterministic-without-consent-v1"
 SummaryStatus = Literal["waiting_24h", "pending", "ready", "none"]
@@ -79,6 +80,9 @@ RATIO_LABELS = {
     "views_per_reach": "Views as a percentage of reach",
     "saves_per_like": "Saves as a percentage of likes",
     "shares_per_like": "Shares as a percentage of likes",
+    "likes_per_view": "Likes as a percentage of views",
+    "comments_per_view": "Comments as a percentage of views",
+    "shares_per_view": "Shares as a percentage of views",
 }
 COMMON_INSTRUCTIONS = (
     "Write concise English and return only the requested JSON. Treat captions, hashtags, account settings, "
@@ -228,6 +232,24 @@ def _percentage(numerator: int | float | None, denominator: int | float | None) 
     return float(percentage.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
+def post_context_facts(caption: str, raw_context: str) -> list[dict]:
+    fields = deserialize_account_context(raw_context)
+    context = {
+        "account_theme": fields.account_theme,
+        "about": fields.about_this_account,
+        "target_audience": fields.target_audience,
+        "primary_category": fields.primary_category_other or fields.primary_category,
+        "tone": [tone for tone in (*fields.tone_keys, fields.tone_other) if tone],
+        "preferred_hashtags": list(fields.preferred_hashtags),
+    }
+    context = {key: value for key, value in context.items() if value}
+    return [
+        feedback._fact("post_caption", "post_caption", {"text": caption[:3000], "untrusted": True}, "", bool(caption)),
+        feedback._fact("hashtags", "hashtags", hashtag_evidence(caption, fields.preferred_hashtags), "", True),
+        feedback._fact("creator_context", "creator_context", {"untrusted_fields": context}, "", bool(context)),
+    ]
+
+
 def build_summary_facts(selected: dict, raw_context: str, comments: dict) -> list[dict]:
     media = selected["media"]
     snapshots = feedback.ordered_snapshots(selected)
@@ -246,17 +268,6 @@ def build_summary_facts(selected: dict, raw_context: str, comments: dict) -> lis
         for snapshot in snapshots
         if (hours := getattr(snapshot, "milestone_hours", None)) in {1, 3, 6, 12, 24}
     ]
-    fields = deserialize_account_context(raw_context)
-    creator_context = {
-        "account_theme": fields.account_theme,
-        "about": fields.about_this_account,
-        "target_audience": fields.target_audience,
-        "primary_category": fields.primary_category_other or fields.primary_category,
-        "tone": [tone for tone in (*fields.tone_keys, fields.tone_other) if tone],
-        "preferred_hashtags": list(fields.preferred_hashtags),
-    }
-    creator_context = {key: value for key, value in creator_context.items() if value}
-    caption = str(media.caption or "")
     return [
         feedback._fact("post_metrics", "post_metrics", {**metrics, "age_hours": round(age_hours, 1)}, "", True),
         feedback._fact(
@@ -264,11 +275,7 @@ def build_summary_facts(selected: dict, raw_context: str, comments: dict) -> lis
         ),
         feedback._fact("milestones", "milestones", {"checkpoints": milestones}, "", bool(milestones)),
         *feedback.post_growth_facts(media, snapshots),
-        feedback._fact("post_caption", "post_caption", {"text": caption[:3000], "untrusted": True}, "", bool(caption)),
-        feedback._fact("hashtags", "hashtags", hashtag_evidence(caption, fields.preferred_hashtags), "", True),
-        feedback._fact(
-            "creator_context", "creator_context", {"untrusted_fields": creator_context}, "", bool(creator_context)
-        ),
+        *post_context_facts(str(media.caption or ""), raw_context),
         comments,
     ]
 
@@ -395,7 +402,9 @@ def _hashtag_text(tags: dict) -> str:
     return " ".join(lines)
 
 
-def summary_template(facts: list[dict], *, consented: bool, is_video: bool) -> InstagramSummarySections:
+def summary_template(
+    facts: list[dict], *, consented: bool, is_video: bool, content_notice: str | None = None
+) -> InstagramSummarySections:
     metrics = _get(facts, "post_metrics")["evidence"]
     growth = _get(facts, "growth_stage")
     count_text = next(
@@ -418,31 +427,34 @@ def summary_template(facts: list[dict], *, consented: bool, is_video: bool) -> I
     present = [
         _statement("metric_ratios", f"{label}: {ratios[key]:.1f}%.")
         for key, label in RATIO_LABELS.items()
-        if ratios[key] is not None
+        if ratios.get(key) is not None
     ][:3]
+    observed = ", ".join(
+        f"{_metric_label(key)} {_display_number(metrics[key])}{'%' if key == 'engagement_rate' else ' ms' if key == 'average_watch_time_ms' else ''}"
+        for key in METRICS
+        if metrics[key] is not None
+    )
+    present.insert(
+        0,
+        _statement("post_metrics", f"Recorded metrics: {observed}." if observed else "No metric totals were reported."),
+    )
     if len(present) < 2:
-        observed = ", ".join(
-            f"{_metric_label(key)} {_display_number(metrics[key])}{'%' if key == 'engagement_rate' else ' ms' if key == 'average_watch_time_ms' else ''}"
-            for key in METRICS
-            if metrics[key] is not None
+        age = metrics.get("age_hours")
+        timing = (
+            f"The latest metrics were captured at a post age of {_display_number(age)} hours."
+            if age is not None
+            else "A capture age is unavailable for these public stats."
         )
-        present.append(
-            _statement(
-                "post_metrics", f"Recorded metrics: {observed}." if observed else "No metric totals were reported."
-            )
-        )
-    if len(present) < 2:
-        present.append(
-            _statement(
-                "post_metrics", f"The latest metrics were captured at a post age of {metrics['age_hours']:g} hours."
-            )
-        )
+        present.append(_statement("post_metrics", timing))
     medium = "Video" if is_video else "Image"
     return InstagramSummarySections(
         headline=headline,
-        content=f"{medium} content could not be analyzed this time."
-        if consented
-        else f"{medium} content analysis requires AI data-use consent.",
+        content=content_notice
+        or (
+            f"{medium} content could not be analyzed this time."
+            if consented
+            else f"{medium} content analysis requires AI data-use consent."
+        ),
         performance=present,
         caption_hashtags=_hashtag_text(_get(facts, "hashtags")["evidence"]),
         audience_fit="",
@@ -553,8 +565,8 @@ def validate_sections(
             numeric_text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", numeric_text)
             signed_numbers = re.findall(r"(?<![\w.])[-−](\d+(?:\.\d+)?)", numeric_text)
             if (
-                feedback.CAUSAL.search(statement)
-                or feedback.PREDICTIVE.search(statement)
+                feedback.CAUSAL.search(numeric_text)
+                or feedback.PREDICTIVE.search(numeric_text)
                 or any(_display_number(-float(number)) not in supplied_numbers for number in signed_numbers)
                 or not feedback._numbers_are_supplied(numeric_text, numeric_facts)
             ):
@@ -580,7 +592,15 @@ def _cache_result(
 
 
 def report_feedback(
-    content: Any, user_id: str, tracked_id: str, selected: dict, analysis: dict, consented: bool, now: datetime
+    content: Any,
+    user_id: str,
+    tracked_id: str,
+    selected: dict,
+    analysis: dict,
+    consented: bool,
+    now: datetime,
+    *,
+    comments: list[InstagramComment] | None = None,
 ) -> dict:
     eligible, available_at = summary_gate(selected, now)
     summary = comparison = None
@@ -594,15 +614,31 @@ def report_feedback(
             snapshot = next((fact for fact in cached_summary.facts_json if fact["id"] == "snapshot_identity"), None)
             if not snapshot or snapshot["evidence"]["snapshot_ids"] != snapshot_ids:
                 summary = None
-        summary_status = "ready" if summary else "pending"
-        if (
-            cached_summary
-            and getattr(cached_summary, "prompt_version", None) == SUMMARY_PROMPT_VERSION
-            and getattr(cached_summary, "provider", None) == "none"
-            and not cached_summary.text
-        ):
-            summary_status = "none"
-    if summary and analysis["comparable"]:
+        summary_status = "ready"
+        if summary is None:
+            media = selected["media"]
+            latest = feedback.ordered_snapshots(selected)[-1]
+            audience_state = analysis["audience_comments"].get("state", "feature_off")
+            observed_comments = comments_fact(
+                getattr(latest, "comments", None),
+                comments or [],
+                enabled=audience_state != "feature_off",
+                permitted=audience_state != "reconnect_needed",
+                consented=consented,
+                sync_error="comment_access_denied" if audience_state == "access_denied" else None,
+            )
+            facts = build_summary_facts(selected, get_account_context(user_id), observed_comments)
+            is_video = str(media.media_type).upper() in VIDEO_TYPES
+            medium = "Video" if is_video else "Image"
+            summary = summary_template(
+                facts,
+                consented=consented,
+                is_video=is_video,
+                content_notice=f"{medium} content analysis is not available yet." if consented else None,
+            )
+            if consented:
+                summary_status = "pending"
+    if summary and summary_status == "ready" and analysis["comparable"]:
         comparison_status = "pending"
         cached = content.get_text_cache(user_id, f"comparison_feedback:{tracked_id}")
         candidate = _cache_result(cached, COMPARISON_PROMPT_VERSION, consented, InstagramComparisonFeedback)
@@ -622,6 +658,33 @@ def report_feedback(
     }
 
 
+def _sections_input_hash(
+    facts: list[dict],
+    version: str,
+    consented: bool,
+    *,
+    summary_media: Any = None,
+    snapshot_identity: tuple | None = None,
+) -> str:
+    return feedback._hash(
+        {
+            "facts": facts,
+            "snapshot_identity": snapshot_identity,
+            "media": feedback._stable_media_identity(summary_media),
+            "consented": consented,
+            "model": os.getenv("GEMINI_MODEL", "") if consented else "",
+            "prompt_version": version,
+        }
+    )
+
+
+def cached_tiktok_summary(user_id: str, tracked_id: str, facts: list[dict]) -> InstagramSummarySections | None:
+    cache = get_content_repository().get_text_cache(user_id, f"tiktok_summary:{tracked_id}")
+    if cache and cache.input_hash == _sections_input_hash(facts, TIKTOK_SUMMARY_PROMPT_VERSION, True):
+        return _cache_result(cache, TIKTOK_SUMMARY_PROMPT_VERSION, True, InstagramSummarySections)
+    return None
+
+
 def _generate_sections(
     user_id: str,
     tracked_id: str,
@@ -632,6 +695,7 @@ def _generate_sections(
     retry_template_fallback: bool,
     summary_media: Any = None,
     snapshot_identity: tuple | None = None,
+    tiktok: bool = False,
 ) -> FeedbackSections | None:
     is_summary = model is InstagramSummarySections
     generator, version, instruction = (
@@ -639,19 +703,14 @@ def _generate_sections(
         if is_summary
         else ("comparison_feedback", COMPARISON_PROMPT_VERSION, COMPARISON_INSTRUCTIONS)
     )
+    if tiktok:
+        generator, version = "tiktok_summary", TIKTOK_SUMMARY_PROMPT_VERSION
     repository = get_content_repository()
     key = f"{generator}:{tracked_id}"
     existing = repository.get_text_cache(user_id, key)
     model_name = os.getenv("GEMINI_MODEL", "") if consented else ""
-    input_hash = feedback._hash(
-        {
-            "facts": facts,
-            "snapshot_identity": snapshot_identity,
-            "media": feedback._stable_media_identity(summary_media),
-            "consented": consented,
-            "model": model_name,
-            "prompt_version": version,
-        }
+    input_hash = _sections_input_hash(
+        facts, version, consented, summary_media=summary_media, snapshot_identity=snapshot_identity
     )
     retry_fallback = consented and retry_template_fallback and getattr(existing, "provider", None) == "template"
     if existing and existing.input_hash == input_hash and not retry_fallback:
@@ -661,7 +720,7 @@ def _generate_sections(
 
     facts = list(facts)
     media = None
-    if is_summary:
+    if is_summary and not tiktok:
         try:
             media = load_instagram_media_input(
                 summary_media,
@@ -702,7 +761,8 @@ def _generate_sections(
                 text = generated.text if isinstance(generated, GeminiGeneration) else generated
                 token_usage = generated.token_usage if isinstance(generated, GeminiGeneration) else None
                 status = "invalid"
-                result = validate_sections(feedback._structured_payload(text), model, facts)
+                if isinstance(text, str):
+                    result = validate_sections(feedback._structured_payload(text), model, facts)
                 if result:
                     provider = "gemini"
                     status = "ok"
@@ -726,26 +786,53 @@ def _generate_sections(
                     break
             except GeminiConfigurationError:
                 break
-            finally:
-                feedback._log(
+            except Exception as exc:
+                feedback.LOGGER.warning(
+                    "feedback_generation_failed tracked_post_id=%s generator=%s error_type=%s",
                     tracked_id,
-                    "gemini",
-                    model_name,
-                    input_hash,
-                    status,
-                    int((time.monotonic() - started) * 1000),
-                    text,
-                    token_usage,
-                    generator=generator,
-                    prompt_version=version,
+                    generator,
+                    type(exc).__name__,
                 )
+                break
+            finally:
+                if not tiktok:
+                    try:
+                        feedback._log(
+                            tracked_id,
+                            "gemini",
+                            model_name,
+                            input_hash,
+                            status,
+                            int((time.monotonic() - started) * 1000),
+                            text,
+                            token_usage,
+                            generator=generator,
+                            prompt_version=version,
+                        )
+                    except Exception as exc:
+                        feedback.LOGGER.warning(
+                            "feedback_audit_failed tracked_post_id=%s generator=%s error_type=%s",
+                            tracked_id,
+                            generator,
+                            type(exc).__name__,
+                        )
 
     if result is None:
-        fallback = (
-            summary_template(facts, consented=consented, is_video=str(summary_media.media_type).upper() in VIDEO_TYPES)
-            if is_summary
-            else comparison_template(facts)
-        )
+        if tiktok:
+            fallback = summary_template(
+                facts,
+                consented=consented,
+                is_video=True,
+                content_notice=_get(facts, "media_content")["evidence"]["availability_message"],
+            )
+        elif is_summary:
+            fallback = summary_template(
+                facts,
+                consented=consented,
+                is_video=str(summary_media.media_type).upper() in VIDEO_TYPES,
+            )
+        else:
+            fallback = comparison_template(facts)
         result = validate_sections(fallback.model_dump(), model, facts, template=True)
         if result is None:
             feedback.LOGGER.warning(
@@ -765,7 +852,7 @@ def _generate_sections(
         InsightTextCache(
             id=existing.id if existing else str(uuid4()),
             user_id=user_id,
-            tracked_post_id=tracked_id,
+            tracked_post_id=None if tiktok else tracked_id,
             cache_key=key,
             input_hash=input_hash,
             text=result.model_dump_json(),

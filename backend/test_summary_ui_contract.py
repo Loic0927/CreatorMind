@@ -11,14 +11,8 @@ def _compact(relative_path: str) -> str:
     return re.sub(r"\s+", "", source)
 
 
-def _assert_mobile_summary_card(source: str) -> None:
-    assert "constsummarySections=analysis?.summary?parseSummary(analysis.summary):null;" in source
-    assert (
-        '{analysis?.summary?(<Cardtitle="Summary">'
-        "{summarySections?(<Summarysection={summarySections}/>)"
-        ":(<Textstyle={styles.body}>{analysis.summary}</Text>)}</Card>"
-    ) in source
-
-
-def test_tiktok_mobile_summary_source_snapshot_renders_sections_and_raw_fallback():
-    _assert_mobile_summary_card(_compact("mobile/src/screens/TikTokTrackingReport.tsx"))
+def test_tiktok_mobile_summary_prefers_shared_sections_and_keeps_legacy_text_readable():
+    source = _compact("mobile/src/screens/TikTokTrackingReport.tsx")
+    assert "<PostSummarySectionssummary={analysis.summary_sections}/>" in source
+    assert "parseSummary(analysis.summary)" in source
+    assert "<Textstyle={styles.body}>{analysis.summary}</Text>" in source

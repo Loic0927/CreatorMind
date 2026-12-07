@@ -176,11 +176,10 @@ def _fact(fact_id: str, fact_type: str, evidence: dict[str, Any], value: str, qu
 
 
 def ordered_snapshots(selected: dict[str, Any]) -> list[Any]:
-    snapshots = sorted(selected.get("snapshots") or [], key=lambda row: _aware(row.captured_at))
+    snapshots = list(selected.get("snapshots") or [])
     if selected.get("latest") is not None and all(row.id != selected["latest"].id for row in snapshots):
         snapshots.append(selected["latest"])
-        snapshots.sort(key=lambda row: _aware(row.captured_at))
-    return snapshots
+    return sorted(snapshots, key=lambda row: (_aware(row.captured_at), row.id))
 
 
 def post_growth_facts(media: Any, snapshots: list[Any]) -> list[dict[str, Any]]:

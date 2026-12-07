@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, HTTPException
 
 from backend import instagram_api
 from backend.auth import AuthenticatedUser
-from backend.services import feedback, insight_texts, instagram
+from backend.services import feedback, insight_texts, instagram, instagram_feedback
 from backend.services.instagram import (
     InstagramServiceError,
     aggregate_seven_days,
@@ -50,6 +50,7 @@ def instagram_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(instagram, "get_instagram_repository", lambda: repository)
     monkeypatch.setattr(instagram_api, "get_instagram_repository", lambda: repository)
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _user_id: True)
+    monkeypatch.setattr(instagram_feedback, "get_account_context", lambda _user_id: "")
     monkeypatch.setattr(json_store, "DATA_DIR", tmp_path)
     monkeypatch.setattr(json_store, "STORE_PATH", tmp_path / "store.json")
     from backend.storage import token_store
@@ -642,8 +643,6 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
         )
         for index in range(3)
     ]
-    from backend.services import instagram_feedback
-
     content = _CacheContent(
         {
             ("user-1", "summary:tracked-one"): SimpleNamespace(
@@ -710,9 +709,7 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
     }
 
 
-def test_tracked_detail_distinguishes_pending_legacy_and_resolved_empty_summary(monkeypatch):
-    from backend.services.instagram_feedback import SUMMARY_PROMPT_VERSION
-
+def test_tracked_detail_shows_saved_metrics_when_summary_cache_is_empty_or_old(monkeypatch):
     now = datetime.now(UTC)
     item = _api_item("one", now)
     content = _CacheContent()
@@ -726,20 +723,21 @@ def test_tracked_detail_distinguishes_pending_legacy_and_resolved_empty_summary(
         lambda *args, **kwargs: ([item], {}),
     )
 
+    monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
     user = AuthenticatedUser(id="user-1", email="user@example.test", token_hash="hash")
     assert instagram_api.tracked_detail("tracked-one", user)["analysis"]["summary_status"] == "pending"
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(text="Legacy summary.")
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert result["analysis"]["summary_sections"] is None
+    assert "100 views" in result["analysis"]["summary_sections"]["headline"]
     assert result["analysis"]["summary_status"] == "pending"
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(
-        text="", provider="none", prompt_version=SUMMARY_PROMPT_VERSION
+        text="", provider="none", prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION
     )
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert result["analysis"]["summary_sections"] is None
-    assert result["analysis"]["summary_status"] == "none"
+    assert "100 views" in result["analysis"]["summary_sections"]["headline"]
+    assert result["analysis"]["summary_status"] == "pending"
 
 
 def test_tracked_detail_keeps_comment_items_when_comment_access_is_denied(monkeypatch):
