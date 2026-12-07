@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend import auth, tiktok_api
-from backend.services import instagram_feedback, tiktok, tiktok_feedback
+from backend.services import instagram_feedback, media_inputs, tiktok, tiktok_feedback
 from backend.services.publishing import PublishInput, TikTokPublishingAdapter
 from backend.storage import content_repository
 from backend.storage.models import TikTokConnection
@@ -38,6 +38,8 @@ def tiktok_environment(monkeypatch):
     monkeypatch.setattr(tiktok_api, "get_tiktok_repository", lambda: repository)
     monkeypatch.setattr(tiktok_feedback, "get_tiktok_repository", lambda: repository)
     monkeypatch.setattr(content_repository, "session_factory", lambda: factory)
+    monkeypatch.setattr(instagram_feedback, "session_factory", lambda: factory)
+    monkeypatch.setattr(instagram_feedback.feedback, "session_factory", lambda: factory)
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_CLIENT_KEY", "sandbox-key")
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_CLIENT_SECRET", "sandbox-secret")
     monkeypatch.setenv("POSTBRIDGE_TIKTOK_REDIRECT_URI", "https://api.example.test/api/tiktok/connect/callback")
@@ -215,7 +217,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
         calls.append(prompt)
         if response == "provider_error":
             raise instagram_feedback.GeminiUpstreamError("provider temporarily unavailable")
-        payload = instagram_feedback.summary_template(facts).model_dump(exclude={"post_type", "comments_note"})
+        payload = instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"})
         payload["verdict"] = "The video received 87 recorded views."
         if response == "missing_section":
             del payload["next_test"]
@@ -238,6 +240,107 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     expected = "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["verdict"]
     assert cached["summary_sections"]["verdict"] == expected
     assert cached["audience_comments"]["state"] == "unavailable"
+
+
+@pytest.mark.parametrize("scenario", ["cover", "expired", "download_failed", "no_consent"])
+def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environment, scenario):
+    auth.set_ai_processing_consent("user-1", scenario != "no_consent")
+    cover = "https://p16-sign.tiktokcdn-us.com/cover.jpeg"
+    video = {
+        "id": "star",
+        "title": "Fold a paper star #Origami",
+        "cover_image_url": f"{cover}?signature=old",
+        "duration": 20,
+        "view_count": 300,
+        "like_count": 50,
+    }
+    post = tiktok_environment.track_post("user-1", video)
+    tiktok_environment.upsert_connection(_connection(), encrypted_access_token="test", encrypted_refresh_token="test")
+    monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
+    downloads = []
+    requests = []
+    queries = []
+
+    def download(url):
+        downloads.append(url)
+        if scenario == "download_failed" or (scenario == "expired" and url.endswith("old")):
+            return media_inputs.InstagramMediaInput(reason="download_failed")
+        return media_inputs.InstagramMediaInput(b"cover-jpeg", "image/jpeg")
+
+    def query(token, ids):
+        queries.append((token, ids))
+        return [video | {"cover_image_url": f"{cover}?signature=fresh"}]
+
+    def generate(prompt, **kwargs):
+        facts = json.loads(prompt.removeprefix("FACTS_JSON="))
+        requests.append(facts)
+        if kwargs.get("image_bytes"):
+            assert kwargs["image_bytes"] == b"cover-jpeg"
+            assert kwargs["image_mime_type"] == "image/jpeg"
+            assert facts[0]["source"] == "cover"
+            return json.dumps(
+                {
+                    "format_type": "tutorial",
+                    "hook_first_3s": "",
+                    "opening_frame": "A hand holds a yellow paper star.",
+                    "topic_clear_by_seconds": None,
+                    "opening_promise": "",
+                    "payoff_matches_promise": "unclear",
+                    "key_moment_seconds": None,
+                    "key_moment_description": "",
+                    "pacing": "medium",
+                    "on_screen_text": "",
+                    "spoken_summary": "",
+                    "ending": "",
+                }
+            )
+        return json.dumps(instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"}))
+
+    monkeypatch.setattr(tiktok_feedback, "load_tiktok_cover", download)
+    monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", query)
+    monkeypatch.setattr(instagram_feedback, "generate_gemini_content", generate)
+
+    tasks = BackgroundTasks()
+    user = SimpleNamespace(id="user-1")
+    detail = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)
+    assert detail["duration_seconds"] == 20
+    assert not (downloads or requests or queries)
+    asyncio.run(tasks())
+    entry = content_repository.get_content_repository().get_text_cache("user-1", f"tiktok_media_analysis:{post['id']}")
+    if scenario == "no_consent":
+        assert not (downloads or requests or queries)
+        assert entry is None
+        assert detail["analysis"]["summary_status"] == "ready"
+        return
+    if scenario == "cover":
+        assert downloads == [video["cover_image_url"]]
+        assert not queries
+    else:
+        assert downloads == [video["cover_image_url"], f"{cover}?signature=fresh"]
+        assert queries == [("test-token", ["star"])]
+    analysis = tiktok_api.tracked_post(post["id"], user=user, background_tasks=BackgroundTasks())["analysis"]
+    assert analysis["summary_status"] == "ready"
+    media_fact = entry.facts_json[0]
+    if scenario == "download_failed":
+        assert len(requests) == 1
+        assert media_fact["evidence"]["reason"] == "download_failed"
+    else:
+        assert len(requests) == 2
+        assert media_fact["evidence"]["source"] == "cover"
+        assert any(
+            item["fact_id"] == "media_analysis" and "cover" in item["observation"]
+            for item in analysis["summary_sections"]["insights"]
+        )
+    tiktok_environment.refresh_tracked_post("user-1", post["id"], video | {"cover_image_url": f"{cover}?signature=new"})
+    tiktok_feedback.refresh_tiktok_summary("user-1", post["id"])
+    assert len(downloads) == (1 if scenario == "cover" else 2)
+
+
+def test_tiktok_retention_uses_display_api_duration_when_watch_time_exists():
+    facts = tiktok_feedback._summary_facts(
+        {"id": "star", "duration_seconds": 20, "average_watch_time_ms": 14000}, "", []
+    )
+    assert instagram_feedback._get(facts, "retention")["value"] == "strong"
 
 
 def test_tiktok_list_returns_saved_metrics_before_provider_refresh(monkeypatch, tiktok_environment):

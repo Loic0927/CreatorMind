@@ -151,8 +151,6 @@ describe("AnalyzeTab", () => {
         worked: [{ fact_id: "post_type", statement: "Keep the recognizable format." }],
         improve: [{ fact_id: "retention", statement: "Preview the result earlier." }],
         next_test: "Test an earlier payoff and compare average watch time.",
-        hashtags_note: "No preferred hashtags are set.",
-        comments_note: "Comment text is unavailable.",
       },
       comparison_feedback_status: "ready",
       comparison_feedback: {

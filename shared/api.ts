@@ -80,6 +80,7 @@ export type TikTokTrackedPost = {
   video_id: string;
   caption: string;
   thumbnail_url?: string;
+  duration_seconds?: number | null;
   permalink?: string;
   published_at?: string;
   likes?: number | null;

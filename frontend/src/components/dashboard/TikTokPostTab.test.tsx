@@ -56,8 +56,6 @@ describe("TikTokPostTab", () => {
           worked: [{ fact_id: "post_type", statement: "Keep the recognizable format." }],
           improve: [{ fact_id: "retention", statement: "Preview the result earlier." }],
           next_test: "Test an earlier payoff and compare average watch time.",
-          hashtags_note: "No preferred hashtags are set.",
-          comments_note: "Comment text is unavailable.",
         },
         stands_out: [],
         weaker: [],
@@ -78,6 +76,7 @@ describe("TikTokPostTab", () => {
     expect(screen.getByText("Sharing was the clearest signal.")).toBeInTheDocument();
     expect(screen.getByText("The format may be easy to pass along.")).toBeInTheDocument();
     expect(screen.getByText("Key insights")).toBeInTheDocument();
+    expect(screen.getByText("Analyzing video content…")).toBeInTheDocument();
     expect(screen.queryByText("Content")).not.toBeInTheDocument();
     expect(screen.getByText(/not comment text/i)).toBeInTheDocument();
   });

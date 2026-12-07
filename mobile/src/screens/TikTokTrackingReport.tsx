@@ -91,6 +91,7 @@ export function TikTokTrackingReport({
       () => getTikTokTrackedPost(accessToken, postId),
       setPost,
       (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+      60,
     );
   }, [accessToken, postId, refreshing, summaryPending]);
 
@@ -176,7 +177,7 @@ export function TikTokTrackingReport({
               {analysis.summary_sections ? (
                 <PostSummarySections
                   summary={analysis.summary_sections}
-                  pendingLabel={summaryPending ? "Analyzing post signals…" : undefined}
+                  pendingLabel={summaryPending ? "Analyzing video content…" : undefined}
                 />
               ) : summarySections ? (
                 <Summary section={summarySections} />

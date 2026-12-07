@@ -227,7 +227,7 @@ class TikTokRepository:
                         id=str(uuid4()),
                         user_id=user_id,
                         video_id=str(item["id"]),
-                        caption=str(item.get("video_description") or item.get("title") or "TikTok post"),
+                        caption="",
                         thumbnail_url=item.get("cover_image_url"),
                         permalink=item.get("share_url"),
                         published_at=datetime.fromtimestamp(int(item["create_time"]), UTC)
@@ -284,7 +284,9 @@ class TikTokRepository:
                     session.execute(
                         delete(InsightTextCacheRecord).where(
                             InsightTextCacheRecord.user_id == user_id,
-                            InsightTextCacheRecord.cache_key == f"tiktok_summary:{tracked_id}",
+                            InsightTextCacheRecord.cache_key.in_(
+                                (f"tiktok_summary:{tracked_id}", f"tiktok_media_analysis:{tracked_id}")
+                            ),
                         )
                     )
                 return bool(result.rowcount)
@@ -293,8 +295,12 @@ class TikTokRepository:
 
     @staticmethod
     def _apply_video(row: TikTokTrackedPostRecord, item: dict) -> None:
-        row.caption = str(item.get("video_description") or item.get("title") or row.caption or "TikTok post")
+        if "video_description" in item or "title" in item:
+            row.caption = str(item.get("video_description") or item.get("title") or "")
         row.thumbnail_url = item.get("cover_image_url") or row.thumbnail_url
+        duration = item.get("duration")
+        if type(duration) is int and duration > 0:
+            row.duration_seconds = duration
         row.permalink = item.get("share_url") or row.permalink
         if item.get("create_time"):
             row.published_at = datetime.fromtimestamp(int(item["create_time"]), UTC)
@@ -317,6 +323,7 @@ class TikTokRepository:
             "video_id": row.video_id,
             "caption": row.caption,
             "thumbnail_url": row.thumbnail_url,
+            "duration_seconds": row.duration_seconds,
             "permalink": row.permalink,
             "published_at": _utc(row.published_at),
             "likes": row.likes,

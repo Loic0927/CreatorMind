@@ -1180,15 +1180,6 @@
       "InstagramSummarySections": {
         "additionalProperties": false,
         "properties": {
-          "comments_note": {
-            "title": "Comments Note",
-            "type": "string"
-          },
-          "hashtags_note": {
-            "minLength": 1,
-            "title": "Hashtags Note",
-            "type": "string"
-          },
           "improve": {
             "items": {
               "$ref": "#/components/schemas/CitedStatement"
@@ -1202,7 +1193,7 @@
             "items": {
               "$ref": "#/components/schemas/DiagnosticInsight"
             },
-            "maxItems": 3,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Insights",
             "type": "array"
@@ -1244,9 +1235,7 @@
           "worked",
           "improve",
           "next_test",
-          "hashtags_note",
-          "post_type",
-          "comments_note"
+          "post_type"
         ],
         "title": "InstagramSummarySections",
         "type": "object"
@@ -1930,6 +1919,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
           },
           "engagement_rate": {
             "anyOf": [

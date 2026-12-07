@@ -94,6 +94,7 @@ class TikTokTrackedPostRecord(Base):
     video_id: Mapped[str] = mapped_column(String(255), nullable=False)
     caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
     thumbnail_url: Mapped[str | None] = mapped_column(Text)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer)
     permalink: Mapped[str | None] = mapped_column(Text)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     likes: Mapped[int | None] = mapped_column(Integer)

@@ -75,10 +75,6 @@ export function PostSummarySections({
         </View>
       </View>
       <FeedbackBlock title="Next test" value={summary.next_test} />
-      <View style={styles.insight}>
-        <Text style={styles.muted}>{summary.hashtags_note}</Text>
-        <Text style={styles.muted}>{summary.comments_note}</Text>
-      </View>
     </>
   );
 }

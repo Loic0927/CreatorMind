@@ -116,6 +116,7 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
         "growth_stage",
         "accumulation_pace",
         "post_caption",
+        "caption_signals",
         "hashtags",
         "creator_context",
         "comments",
@@ -376,7 +377,7 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     summary = entries["user", "summary:selected"]
     assert summary.provider == "template"
     sections = report.InstagramSummarySections.model_validate_json(summary.text)
-    assert "no preferred hashtags are set" in sections.hashtags_note
+    assert {"hashtags_note", "comments_note"}.isdisjoint(sections.model_dump())
     assert all(item.meaning for item in sections.insights)
     assert report._get(summary.facts_json, "media_analysis")["evidence"]["reason"] == "no_consent"
 
@@ -419,6 +420,10 @@ def _media_payload(moment=14):
         "on_screen_text": "",
         "spoken_summary": "",
         "ending": "The star is held in frame.",
+        "opening_frame": "A paper shape is held up.",
+        "topic_clear_by_seconds": None,
+        "opening_promise": "A folded paper shape becomes a star.",
+        "payoff_matches_promise": "yes",
     }
 
 
@@ -429,7 +434,7 @@ def _media_fact(duration=20, moment=14):
 
 
 def _diagnosis_payload(facts):
-    return report.summary_template(facts).model_dump(exclude={"post_type", "comments_note"})
+    return report.summary_template(facts).model_dump(exclude={"post_type"})
 
 
 @pytest.mark.parametrize(
@@ -560,6 +565,10 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
         assert request["timeout_ms"] == 30000
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
         assert report._get(facts, "media_analysis")["qualifies"] is media_available
+        assert report._get(facts, "post_caption")["evidence"] == {
+            "text": media.caption,
+            "untrusted": True,
+        }
         return json.dumps(_diagnosis_payload(facts))
 
     monkeypatch.setattr(report, "load_instagram_media_input", load)
@@ -577,15 +586,17 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
             retry_template_fallback=False,
             snapshot_identity=(selected["latest"].id,),
         )
-        assert 1 <= len(result.insights) <= 3
+        assert 1 <= len(result.insights) <= 4
         assert entries["user", "summary:selected"].provider == "gemini"
     assert downloads == [True]
     assert len(calls) == (3 if media_available else 2)
     media_fact = entries["user", "media_analysis:selected"].facts_json[0]
     if media_available:
         assert media_fact["evidence"]["duration_seconds"] == 20
-        assert result.insights[0].fact_id == "content_vs_retention"
-        assert "14 seconds" in result.insights[0].observation
+        assert any(item.fact_id == "media_analysis" and "paper shape" in item.observation for item in result.insights)
+        assert any(
+            item.fact_id == "content_vs_retention" and "14 seconds" in item.observation for item in result.insights
+        )
     else:
         assert media_fact["evidence"]["reason"] == "too_large"
 
@@ -631,8 +642,97 @@ def test_comparison_rejects_unsupported_numbers_citations_and_repeated_improveme
 def test_summary_checks_observation_and_meaning_separately(key, statement, reason):
     facts = report.build_summary_facts(_item(), "", _comments())
     payload = _diagnosis_payload(facts)
-    payload["insights"][0][key] = statement
+    entry = next(item for item in payload["insights"] if item["fact_id"] == "post_metrics")
+    entry[key] = statement
     assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] == reason
+
+
+def test_caption_signals_distinguish_topic_hashtags_and_question():
+    def extract(caption):
+        return report._get(report.post_context_facts(caption, ""), "caption_signals")
+
+    hashtags = extract("#PaperArt #PAPERART #摺紙")
+    assert hashtags["qualifies"]
+    assert hashtags["evidence"] == {
+        "first_line": "",
+        "first_line_chars": 0,
+        "text_chars_before_hashtags": 0,
+        "hashtag_count": 2,
+        "has_question": False,
+        "has_mention": False,
+        "has_call_to_action": False,
+        "topic_stated_before_hashtags": False,
+    }
+    signals = extract("Can you fold this?\nTag @friend #PaperArt")["evidence"]
+    assert signals["first_line"] == "Can you fold this?"
+    assert signals["text_chars_before_hashtags"] == len("Can you fold this?\nTag @friend")
+    assert all(
+        signals[key] for key in ("has_question", "has_mention", "has_call_to_action", "topic_stated_before_hashtags")
+    )
+    assert extract(f"{'x' * 200} #tag")["evidence"]["first_line_chars"] == 150
+    assert not extract("   ")["qualifies"]
+
+
+def test_summary_requires_observed_media_caption_and_concrete_actions():
+    selected = _item()
+    selected["media"].caption = "Save this paper star for 2026 #Origami"
+    facts = report.build_summary_facts(selected, "", _comments(), _media_fact(), items=[selected])
+    payload = _diagnosis_payload(facts)
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] is None
+    for fact_id, reason in (
+        ("media_analysis", "missing_media_insight"),
+        ("caption_signals", "missing_caption_insight"),
+    ):
+        without = [item for item in payload["insights"] if item["fact_id"] != fact_id]
+        assert report.validate_sections(payload | {"insights": without}, report.SummaryDiagnosis, facts)[1] == reason
+        generic = [
+            item | {"observation": "Make a stronger hook."} if item["fact_id"] == fact_id else item
+            for item in payload["insights"]
+        ]
+        assert report.validate_sections(payload | {"insights": generic}, report.SummaryDiagnosis, facts)[1] == (
+            "unanchored_media_insight" if fact_id == "media_analysis" else "unanchored_caption_insight"
+        )
+    vague = {
+        "worked": [{"fact_id": "post_type", "statement": "Keep the format."}],
+        "improve": [{"fact_id": "media_analysis", "statement": "Make a stronger hook."}],
+        "next_test": "Test an alternate opening.",
+    }
+    assert report.validate_sections(payload | vague, report.SummaryDiagnosis, facts)[1] == "unanchored_content_action"
+    metric = next(item for item in payload["insights"] if item["fact_id"] in report._DATA_INSIGHT_IDS)
+    assert (
+        report.validate_sections(
+            payload | {"insights": [metric, metric, metric, payload["insights"][0]]}, report.SummaryDiagnosis, facts
+        )[1]
+        == "too_many_data_insights"
+    )
+
+
+def test_summary_checks_low_sample_metrics_as_targets_only():
+    selected = _item()
+    selected["media"].caption = "Get more comments about the paper star."
+    facts = report.build_summary_facts(selected, "", _comments())
+    payload = _diagnosis_payload(facts)
+    profile = report._get(facts, "interaction_profile")
+    profile["evidence"]["signals"] = [{"metric": "comments", "status": "too_few_to_judge"}]
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] is None
+    assert (
+        report.validate_sections(
+            payload | {"next_test": "Measure views and treat comments as anecdotal."}, report.SummaryDiagnosis, facts
+        )[1]
+        is None
+    )
+    assert (
+        report.validate_sections(
+            payload | {"next_test": "Measure comments at the same post age."}, report.SummaryDiagnosis, facts
+        )[1]
+        == "noise_improvement"
+    )
+
+
+def test_media_checks_when_the_topic_is_clear():
+    result, reason = report.validate_media_analysis(_media_payload() | {"topic_clear_by_seconds": 61}, 90, 60)
+    assert result is None
+    assert reason == "topic_clear_out_of_range"
 
 
 @pytest.mark.parametrize("failure", ["schema", "truncated", "numbers_not_supplied"])
@@ -706,4 +806,4 @@ def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monke
     result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert entries["user", "summary:selected"].provider == "template"
     assert result["summary_status"] == "ready"
-    assert "#boost" in result["summary_sections"]["hashtags_note"]
+    assert any(item["fact_id"] == "caption_signals" for item in result["summary_sections"]["insights"])

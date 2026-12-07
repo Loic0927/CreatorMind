@@ -84,6 +84,7 @@ class TikTokTrackedDetail(BaseModel):
     video_id: str
     caption: str
     thumbnail_url: str | None
+    duration_seconds: int | None = None
     permalink: str | None
     published_at: datetime | None
     likes: int | None

@@ -71,6 +71,7 @@ export function TikTokPostTab({
       () => getTikTokTrackedPost(session, trackedId),
       setPost,
       (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+      60,
     );
   }, [post?.id, refreshing, session, summaryPending, trackedId]);
 
@@ -131,7 +132,7 @@ export function TikTokPostTab({
               {analysis.summary_sections ? (
                 <PostSummarySections
                   summary={analysis.summary_sections}
-                  pendingLabel={summaryPending ? "Analyzing post signals…" : undefined}
+                  pendingLabel={summaryPending ? "Analyzing video content…" : undefined}
                 />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>

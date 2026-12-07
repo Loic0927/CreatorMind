@@ -1130,10 +1130,6 @@ export interface components {
         };
         /** InstagramSummarySections */
         InstagramSummarySections: {
-            /** Comments Note */
-            comments_note: string;
-            /** Hashtags Note */
-            hashtags_note: string;
             /** Improve */
             improve: components["schemas"]["CitedStatement"][];
             /** Insights */
@@ -1414,6 +1410,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Duration Seconds */
+            duration_seconds?: number | null;
             /** Engagement Rate */
             engagement_rate: number | null;
             /** Id */

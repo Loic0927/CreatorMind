@@ -6,15 +6,21 @@ import logging
 import os
 import struct
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+
+from PIL import Image, ImageOps
 
 LOGGER = logging.getLogger("postbridge.feedback")
 VIDEO_LIMIT_SECONDS = 60
 VIDEO_TYPES = {"VIDEO", "REELS"}
 IMAGE_TYPES = {"IMAGE", "CAROUSEL_ALBUM"}
+TIKTOK_COVER_DOMAINS = ("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com")
+MAX_TIKTOK_COVER_BYTES = 5 * 1024 * 1024
+MAX_TIKTOK_COVER_PIXELS = 16_000_000
 
 
 @dataclass(frozen=True)
@@ -24,6 +30,50 @@ class InstagramMediaInput:
     end_offset_seconds: int | None = None
     reason: str | None = None
     duration_seconds: float | None = None
+
+
+def tiktok_cover_path(url: str | None) -> str:
+    try:
+        parsed = urlparse(url or "")
+        host = parsed.hostname or ""
+        if (
+            parsed.scheme == "https"
+            and parsed.username is None
+            and parsed.port in (None, 443)
+            and any(host == domain or host.endswith(f".{domain}") for domain in TIKTOK_COVER_DOMAINS)
+        ):
+            return parsed.path
+    except ValueError:
+        pass
+    return ""
+
+
+class _TikTokCoverRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        if tiktok_cover_path(newurl):
+            return super().redirect_request(request, fp, code, message, headers, newurl)
+        return None
+
+
+def load_tiktok_cover(url: str | None) -> InstagramMediaInput:
+    if not url or not tiktok_cover_path(url):
+        return InstagramMediaInput(reason="cover_unavailable")
+    try:
+        request = Request(url, headers={"User-Agent": "PostBridge/1.0", "Accept": "image/jpeg, image/png, image/webp"})
+        with build_opener(_TikTokCoverRedirect()).open(request, timeout=8) as response:
+            data = response.read(MAX_TIKTOK_COVER_BYTES + 1)
+        if len(data) > MAX_TIKTOK_COVER_BYTES:
+            return InstagramMediaInput(reason="too_large")
+        with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > MAX_TIKTOK_COVER_PIXELS:
+                return InstagramMediaInput(reason="too_large")
+            still = ImageOps.exif_transpose(image)
+            still.thumbnail((1440, 1440))
+            output = BytesIO()
+            still.convert("RGB").save(output, format="JPEG", quality=90)
+        return InstagramMediaInput(output.getvalue(), "image/jpeg")
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return InstagramMediaInput(reason="download_failed")
 
 
 def _download_media(media: Any) -> InstagramMediaInput:

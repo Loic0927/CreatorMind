@@ -70,10 +70,6 @@ export function PostSummarySections({
         <FeedbackBlock label="Improve" value={summary.improve} />
       </div>
       <FeedbackBlock label="Next test" value={summary.next_test} />
-      <div className="space-y-1 text-xs leading-5 text-muted">
-        <p>{summary.hashtags_note}</p>
-        <p>{summary.comments_note}</p>
-      </div>
     </div>
   );
 }
