@@ -1,7 +1,11 @@
 import type { InstagramConnection } from "../types";
 import { ConnectionCard, ConnectionHelp } from "./ConnectionCard";
 
-export function InstagramAccountCard({ connection, onConnect, onDisconnect }: {
+export function InstagramAccountCard({
+  connection,
+  onConnect,
+  onDisconnect,
+}: {
   connection: InstagramConnection;
   onConnect: () => void;
   onDisconnect: () => void;

@@ -11,9 +11,7 @@ type PostCard = {
 };
 
 export function AnalyzePostGrid({ cards }: { cards: PostCard[] }) {
-  const rows = Array.from({ length: Math.ceil(cards.length / 2) }, (_, index) =>
-    cards.slice(index * 2, index * 2 + 2),
-  );
+  const rows = Array.from({ length: Math.ceil(cards.length / 2) }, (_, index) => cards.slice(index * 2, index * 2 + 2));
   return (
     <View style={styles.grid}>
       {rows.map((row) => (

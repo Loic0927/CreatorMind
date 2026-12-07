@@ -4,11 +4,13 @@ import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
-import { PostSummarySections } from "../components/PostSummarySections";
+import { FeedbackBlock, PostSummarySections } from "../components/PostSummarySections";
 import { scheduleFeedbackRefresh } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
+
+const SUMMARY_POLL_INTERVAL_MS = 5_000;
 
 const labels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -87,10 +89,10 @@ export function TikTokTrackingReport({
   useEffect(() => {
     if (!postId || !summaryPending || refreshing) return;
     return scheduleFeedbackRefresh(
-      5_000,
+      SUMMARY_POLL_INTERVAL_MS,
       () => getTikTokTrackedPost(accessToken, postId),
       setPost,
-      (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+      (updated) => (updated.analysis?.summary_status === "pending" ? SUMMARY_POLL_INTERVAL_MS : null),
       60,
     );
   }, [accessToken, postId, refreshing, summaryPending]);
@@ -286,7 +288,7 @@ function Range({ row }: { row: TikTokAnalysisRow }) {
 function Summary({ section }: { section: SummarySections }) {
   return (
     <View style={styles.summary}>
-      <SummaryBlock title="Diagnosis" value={section.diagnosis} diagnosis />
+      <FeedbackBlock title="Diagnosis" value={section.diagnosis} highlighted />
       {section.evidence.length ? (
         <View style={styles.summaryBlock}>
           <Text style={styles.summaryLabel}>Evidence</Text>
@@ -297,19 +299,10 @@ function Summary({ section }: { section: SummarySections }) {
           ))}
         </View>
       ) : null}
-      <SummaryBlock title="Hypothesis" value={section.hypothesis} />
-      <SummaryBlock title="Experiment" value={section.experiment} />
-      <SummaryBlock title="Measure" value={section.measure} />
-      <SummaryBlock title="Do not change" value={section.doNotChange} />
-    </View>
-  );
-}
-
-function SummaryBlock({ title, value, diagnosis = false }: { title: string; value: string; diagnosis?: boolean }) {
-  return (
-    <View style={[styles.summaryBlock, diagnosis && styles.diagnosisBlock]}>
-      <Text style={styles.summaryLabel}>{title}</Text>
-      <Text style={styles.body}>{value}</Text>
+      <FeedbackBlock title="Hypothesis" value={section.hypothesis} />
+      <FeedbackBlock title="Experiment" value={section.experiment} />
+      <FeedbackBlock title="Measure" value={section.measure} />
+      <FeedbackBlock title="Do not change" value={section.doNotChange} />
     </View>
   );
 }
@@ -372,7 +365,6 @@ const styles = StyleSheet.create({
   rangeValue: { width: 82, textAlign: "right", color: colors.muted, fontSize: 11 },
   summary: { gap: 12 },
   summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
-  diagnosisBlock: { backgroundColor: colors.selected },
   summaryLabel: {
     color: colors.primary,
     fontSize: 11,

@@ -1,5 +1,8 @@
 import type { CitedStatement, InstagramSummarySections } from "../../../../shared/api";
 
+const blockClass = "rounded-xl p-4";
+const labelClass = "text-[11px] font-black uppercase tracking-[.06em] text-primary";
+
 export function FeedbackBlock({
   label,
   value,
@@ -10,8 +13,8 @@ export function FeedbackBlock({
   highlighted?: boolean;
 }) {
   return (
-    <div className={`rounded-xl p-4 ${highlighted ? "bg-selected" : "bg-subtle"}`}>
-      {label ? <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">{label}</p> : null}
+    <div className={`${blockClass} ${highlighted ? "bg-selected" : "bg-subtle"}`}>
+      {label ? <p className={labelClass}>{label}</p> : null}
       {typeof value === "string" ? (
         <p className={`text-sm text-ink ${label ? "mt-2" : ""}`}>{value}</p>
       ) : (
@@ -48,14 +51,14 @@ export function PostSummarySections({
           {pendingLabel}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-start gap-2 rounded-xl bg-selected p-4">
+      <div className={`${blockClass} flex flex-wrap items-start gap-2 bg-selected`}>
         <p className="min-w-0 flex-1 text-sm font-semibold text-ink">{summary.verdict}</p>
         {postType ? (
           <span className="rounded-full bg-surface px-2.5 py-1 text-xs font-bold text-primary">{postType}</span>
         ) : null}
       </div>
-      <div className="rounded-xl bg-subtle p-4">
-        <h3 className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Key insights</h3>
+      <div className={`${blockClass} bg-subtle`}>
+        <h3 className={labelClass}>Key insights</h3>
         <ul className="mt-3 space-y-3 text-sm text-ink">
           {summary.insights.map(({ fact_id, observation, meaning }) => (
             <li key={`${fact_id}-${observation}`}>

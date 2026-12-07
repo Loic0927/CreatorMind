@@ -1,7 +1,14 @@
 import { fireEvent, render } from "@testing-library/react-native";
 import { Alert } from "react-native";
 import { SettingsScreen } from "./SettingsScreen";
-import { connectInstagram, disconnectInstagram, getAccountContext, getConnection, getTikTokConnection, updateAccountContext } from "../services/api";
+import {
+  connectInstagram,
+  disconnectInstagram,
+  getAccountContext,
+  getConnection,
+  getTikTokConnection,
+  updateAccountContext,
+} from "../services/api";
 import type { AccountContext } from "../types";
 
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(), maybeCompleteAuthSession: jest.fn() }));
@@ -110,8 +117,15 @@ describe("SettingsScreen", () => {
   });
 
   it("matches the connected cards and offers mobile Instagram connection after logout", async () => {
-    const instagram = { connected: true, configured: true, username: "coins", account_type: "MEDIA_CREATOR", last_synced_at: "2026-12-01" };
-    jest.mocked(getConnection)
+    const instagram = {
+      connected: true,
+      configured: true,
+      username: "coins",
+      account_type: "MEDIA_CREATOR",
+      last_synced_at: "2026-12-01",
+    };
+    jest
+      .mocked(getConnection)
       .mockResolvedValueOnce(instagram)
       .mockResolvedValueOnce({ connected: false, configured: true, status: "not_connected" })
       .mockResolvedValueOnce(instagram);

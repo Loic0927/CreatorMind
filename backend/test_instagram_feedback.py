@@ -735,6 +735,129 @@ def test_media_checks_when_the_topic_is_clear():
     assert reason == "topic_clear_out_of_range"
 
 
+@pytest.mark.parametrize(
+    ("statement", "reason"),
+    [
+        ("The opening suggests what will happen.", None),
+        ("Keep the promised payoff visible.", None),
+        ("Higher retention will confirm the edit worked.", "predictive_language"),
+        ("Average watch ratio will exceed 45%.", "predictive_language"),
+        ("An earlier reveal is likely to grow reach.", "predictive_language"),
+        ("An earlier reveal is going to help.", "predictive_language"),
+        ("The edit guarantees more views.", "predictive_language"),
+    ],
+)
+def test_summary_prediction_rule_distinguishes_setup_from_outcomes(statement, reason):
+    facts = report.build_summary_facts(_item(), "", _comments())
+    payload = _diagnosis_payload(facts) | {"next_test": statement}
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] == reason
+
+
+@pytest.mark.parametrize(
+    ("fact_id", "statement", "reason"),
+    [
+        ("media_analysis", "The video shows the card shifting from 25 to 26.", None),
+        ("media_analysis", "A shift from 25 to 27 is visible.", "numbers_not_supplied"),
+        ("caption_signals", "The paper star shifts from 25 to 26.", "numbers_not_supplied"),
+        ("media_analysis", "The paper shape received 25 views.", "numbers_not_supplied"),
+        ("media_analysis", "The cards first appear at 25s.", "numbers_not_supplied"),
+        ("post_metrics", "The post received 1200 views.", None),
+        ("post_metrics", "The post received 1200 comments.", "numbers_not_supplied"),
+        ("retention", "Average watch time was 14 seconds.", "numbers_not_supplied"),
+        ("retention", "Average watch time was 9 seconds.", None),
+        ("retention", "The watch ratio was 45%.", None),
+        ("retention", "The watch ratio was 1200%.", "numbers_not_supplied"),
+    ],
+)
+def test_summary_numbers_keep_cited_visual_digits_separate_from_numeric_metrics(fact_id, statement, reason):
+    media = _media_fact()
+    media["evidence"]["on_screen_text"] = "The card shifts from 25 to 26."
+    facts = report.build_summary_facts(_item(average_watch_time_ms=9000), "", _comments(), media)
+    payload = _diagnosis_payload(facts)
+    payload["worked"].append({"fact_id": fact_id, "statement": statement})
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] == reason
+
+
+@pytest.mark.parametrize(
+    ("observation", "reason"),
+    [
+        ("The performer says “Try the silver hoop”.", None),
+        ("The change is shown at 14 seconds.", None),
+        ("The change is shown at 0:14.", None),
+        ("The change is shown at 9 seconds.", "unanchored_media_insight"),
+    ],
+)
+def test_summary_media_anchor_accepts_speech_and_supplied_media_timestamps(observation, reason):
+    media = _media_fact()
+    media["evidence"]["spoken_summary"] = "Try the silver hoop"
+    facts = report.build_summary_facts(_item(average_watch_time_ms=9000), "", _comments(), media)
+    payload = _diagnosis_payload(facts)
+    media_entry = next(item for item in payload["insights"] if item["fact_id"] == "media_analysis")
+    media_entry["observation"] = observation
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] == reason
+
+
+def test_instagram_background_retries_missing_media_when_a_url_arrives(cache, monkeypatch):
+    entries, repository = cache
+    selected = _item()
+    media = selected["media"]
+    media.media_url = None
+    media.thumbnail_url = "https://scontent.cdninstagram.com/cover.jpg"
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(report, "get_account_context", lambda _: "")
+    monkeypatch.setattr(media_inputs, "urlopen", lambda *_, **__: pytest.fail("Video URL is missing"))
+
+    first = report.get_media_analysis("user", "selected", media, consented=True)
+    assert first["evidence"]["reason"] == "missing_media_url"
+    failed_key = entries["user", "media_analysis:selected"].input_hash
+    assert report.get_media_analysis("user", "selected", media, consented=True) == first
+
+    media.media_url = "https://scontent.cdninstagram.com/new.mp4?signature=fresh"
+    downloads = []
+
+    def download(*_args, **_kwargs):
+        downloads.append(True)
+        return media_inputs.InstagramMediaInput(b"video", "video/mp4", duration_seconds=20)
+
+    monkeypatch.setattr(report, "load_instagram_media_input", download)
+    monkeypatch.setattr(report, "generate_gemini_content", lambda *_args, **_kwargs: json.dumps(_media_payload()))
+    analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
+    assert (
+        report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)["summary_status"]
+        == "pending"
+    )
+    assert downloads == []
+
+    recovered = report.get_media_analysis("user", "selected", media, consented=True)
+    assert recovered["qualifies"]
+    assert entries["user", "media_analysis:selected"].input_hash != failed_key
+    media.media_url = "https://scontent.cdninstagram.com/new.mp4?signature=rotated"
+    assert report.get_media_analysis("user", "selected", media, consented=True) == recovered
+    assert downloads == [True]
+
+
+def test_summary_retry_names_the_missing_insight_slot(cache, monkeypatch):
+    entries, _ = cache
+    facts = report.build_summary_facts(_item(average_watch_time_ms=9000), "", _comments(), _media_fact())
+    valid = _diagnosis_payload(facts)
+    missing = valid | {"insights": [item for item in valid["insights"] if item["fact_id"] != "media_analysis"]}
+    instructions = []
+
+    def generate(_prompt, **request):
+        instructions.append(request["system_instruction"])
+        return json.dumps(missing if len(instructions) == 1 else valid)
+
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(report, "generate_gemini_content", generate)
+    report._generate_sections(
+        "user", "selected", facts, report.InstagramSummarySections, consented=True, retry_template_fallback=False
+    )
+    assert len(instructions) == 2
+    assert "Previous response rejected" not in instructions[0]
+    assert "(missing_media_insight): No insights[] item cited media_analysis" in instructions[1]
+    assert entries["user", "summary:selected"].provider == "gemini"
+
+
 @pytest.mark.parametrize("failure", ["schema", "truncated", "numbers_not_supplied"])
 def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, failure):
     entries, _ = cache
@@ -746,8 +869,10 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
     )
     monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
     statuses = []
+    instructions = []
 
     def generate(_prompt, **request):
+        instructions.append(request["system_instruction"])
         assert "image_bytes" not in request
         if failure == "schema":
             return "{}"
@@ -768,6 +893,8 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
         retry_template_fallback=False,
     )
     assert statuses == [f"invalid:{failure}"] * 2
+    assert instructions[0] == report.SUMMARY_INSTRUCTIONS
+    assert f"Previous response rejected ({failure}): {report._RETRY_GUIDANCE[failure]}" in instructions[1]
     assert entries["user", "summary:selected"].provider == "template"
     assert 1 <= len(result.insights) <= 3 and all(item.meaning for item in result.insights)
     assert "Recorded metrics:" not in result.model_dump_json()

@@ -14,6 +14,8 @@ import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/A
 import { PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import { scheduleFeedbackRefresh } from "@/lib/instagram-report";
 
+const SUMMARY_POLL_INTERVAL_MS = 5_000;
+
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
   likes: "Likes",
@@ -67,10 +69,10 @@ export function TikTokPostTab({
   useEffect(() => {
     if (!summaryPending || refreshing || post?.id !== trackedId) return;
     return scheduleFeedbackRefresh(
-      5_000,
+      SUMMARY_POLL_INTERVAL_MS,
       () => getTikTokTrackedPost(session, trackedId),
       setPost,
-      (updated) => (updated.analysis?.summary_status === "pending" ? 5_000 : null),
+      (updated) => (updated.analysis?.summary_status === "pending" ? SUMMARY_POLL_INTERVAL_MS : null),
       60,
     );
   }, [post?.id, refreshing, session, summaryPending, trackedId]);

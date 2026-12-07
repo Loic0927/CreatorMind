@@ -118,37 +118,41 @@ def refresh_tiktok_summary(user_id: str, tracked_id: str, *, retry_template_fall
             return
         items = get_tiktok_repository().tracked_posts(user_id)
         post = next((item for item in items if item["id"] == tracked_id), None)
-        if post:
+        if not post:
+            return
 
-            def load_cover():
-                nonlocal post
-                source = load_tiktok_cover(post.get("thumbnail_url"))
-                if source.reason and post.get("thumbnail_url") and has_ai_processing_consent(user_id):
-                    refreshed = _refresh_cover(user_id, post)
-                    if refreshed.get("thumbnail_url") != post.get("thumbnail_url"):
-                        source = load_tiktok_cover(refreshed.get("thumbnail_url"))
-                    post = refreshed
-                return source, _cover_hash(post.get("thumbnail_url"))
+        def load_cover():
+            nonlocal post
+            url = post.get("thumbnail_url")
+            source = load_tiktok_cover(url)
+            if source.reason and url and has_ai_processing_consent(user_id):
+                refreshed = _refresh_cover(user_id, post)
+                refreshed_url = refreshed.get("thumbnail_url")
+                if refreshed_url != url:
+                    source = load_tiktok_cover(refreshed_url)
+                post = refreshed
+                url = refreshed_url
+            return source, _cover_hash(url)
 
-            media = analyze_cached_media(
-                user_id,
-                tracked_id,
-                _cover_hash(post.get("thumbnail_url")),
-                load_cover,
-                consented=True,
-                tiktok=True,
-            )
-            if media is None:
-                return
-            _generate_sections(
-                user_id,
-                tracked_id,
-                _summary_facts(post, get_account_context(user_id), items, media),
-                InstagramSummarySections,
-                consented=True,
-                retry_template_fallback=retry_template_fallback,
-                tiktok=True,
-            )
+        media = analyze_cached_media(
+            user_id,
+            tracked_id,
+            _cover_hash(post.get("thumbnail_url")),
+            load_cover,
+            consented=True,
+            tiktok=True,
+        )
+        if media is None:
+            return
+        _generate_sections(
+            user_id,
+            tracked_id,
+            _summary_facts(post, get_account_context(user_id), items, media),
+            InstagramSummarySections,
+            consented=True,
+            retry_template_fallback=retry_template_fallback,
+            tiktok=True,
+        )
     except Exception as exc:
         LOGGER.warning("tiktok_summary_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__)
     finally:

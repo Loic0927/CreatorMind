@@ -69,7 +69,12 @@ type EditableContext = Pick<
 >;
 
 const contextFields = [
-  ["about_this_account", "About This Account", 3000, "Describe the purpose of your social media account and the content you create."],
+  [
+    "about_this_account",
+    "About This Account",
+    3000,
+    "Describe the purpose of your social media account and the content you create.",
+  ],
   ["target_audience", "Target Audience", 2000, "Describe the audience you want to attract."],
 ] as const;
 const maxHashtags = 10;
@@ -122,7 +127,11 @@ export function QuickSetupCard({ accessToken }: { accessToken: string }) {
   const [hashtagInput, setHashtagInput] = useState("");
   const hashtags = values?.preferred_hashtags ?? [];
   const hashtagsFull = hashtags.length >= maxHashtags;
-  const cleanHashtag = (input: string) => input.trim().replace(/^#+/, "").replace(/[^\p{L}\p{N}_-]/gu, "");
+  const cleanHashtag = (input: string) =>
+    input
+      .trim()
+      .replace(/^#+/, "")
+      .replace(/[^\p{L}\p{N}_-]/gu, "");
   const addHashtag = () => {
     const cleaned = cleanHashtag(hashtagInput);
     if (saving || !cleaned || hashtagsFull) return;
@@ -136,145 +145,149 @@ export function QuickSetupCard({ accessToken }: { accessToken: string }) {
   const saveDisabled = saving || !Object.keys(changes).length;
   return (
     <>
-    <View style={styles.card} testID="quick-setup">
-      <Text accessibilityRole="header" style={styles.heading}>
-        Quick setup
-      </Text>
-      {error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
+      <View style={styles.card} testID="quick-setup">
+        <Text accessibilityRole="header" style={styles.heading}>
+          Quick setup
         </Text>
-      ) : null}
-      {values ? (
-        <>
-          <UnifiedPicker
-            label="Tone"
-            helper="(choose up to 3)"
-            options={tones}
-            values={values.tone_keys}
-            onValuesChange={(tone_keys) => edit({ tone_keys })}
-            multiple
-            max={3}
-            placeholder="Choose tone"
-            disabled={saving}
-          />
-          <UnifiedPicker
-            label="Content format"
-            options={formats}
-            values={values.content_formats}
-            onValuesChange={(content_formats) => edit({ content_formats })}
-            multiple
-            placeholder="Choose content format"
-            disabled={saving}
-          />
-          <UnifiedPicker
-            label="Caption language"
-            options={languages}
-            value={values.caption_language}
-            onChange={(caption_language) => edit({ caption_language })}
-            disabled={saving}
-          />
-          <UnifiedPicker
-            label="Primary category"
-            options={categories}
-            value={values.primary_category}
-            onChange={(primary_category) =>
-              edit({
-                primary_category,
-                primary_category_other: primary_category === "other" ? values.primary_category_other : "",
-              })
-            }
-            placeholder="Not set"
-            otherOptionValue="other"
-            otherValue={values.primary_category_other}
-            onOtherValueChange={(primary_category_other) => edit({ primary_category_other })}
-            otherPlaceholder="Write your category"
-            otherMaxLength={120}
-            disabled={saving}
-          />
-          <UnifiedPicker
-            label="Audience age range"
-            options={ages}
-            values={values.audience_age_ranges}
-            onValuesChange={(audience_age_ranges) => edit({ audience_age_ranges })}
-            multiple
-            placeholder="Choose audience age range"
-            disabled={saving}
-          />
-          <Button label={saveLabel} onPress={save} disabled={saveDisabled} />
-        </>
-      ) : error ? (
-        <Button
-          label="Retry Quick setup"
-          onPress={() => {
-            setError("");
-            setRetry((count) => count + 1);
-          }}
-          secondary
-        />
-      ) : (
-        <Text style={styles.loading}>Loading Quick setup…</Text>
-      )}
-    </View>
-    {values ? (
-      <View style={styles.card} testID="account-context">
-        <Text accessibilityRole="header" style={styles.heading}>Account context</Text>
-        {contextFields.map(([key, label, limit, placeholder]) => (
-          <View key={key} style={styles.field}>
-            <Text style={styles.label}>{label}</Text>
-            <TextInput
-              accessibilityLabel={label}
-              value={values[key]}
-              onChangeText={(text) => edit({ [key]: text })}
-              placeholder={placeholder}
-              placeholderTextColor={colors.muted}
-              editable={!saving}
-              multiline
-              maxLength={limit}
-              style={[styles.input, styles.textarea]}
+        {error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        ) : null}
+        {values ? (
+          <>
+            <UnifiedPicker
+              label="Tone"
+              helper="(choose up to 3)"
+              options={tones}
+              values={values.tone_keys}
+              onValuesChange={(tone_keys) => edit({ tone_keys })}
+              multiple
+              max={3}
+              placeholder="Choose tone"
+              disabled={saving}
             />
-            <Text style={styles.counter}>{values[key].length}/{limit}</Text>
-          </View>
-        ))}
-        <View style={styles.field}>
-          <Text style={styles.label}>Preferred hashtags</Text>
-          <TextInput
-            accessibilityLabel="Preferred hashtags"
-            value={hashtagInput}
-            onChangeText={setHashtagInput}
-            onSubmitEditing={addHashtag}
-            placeholder={hashtagsFull ? "Maximum of 10 hashtags reached" : "Type a hashtag and press Enter"}
-            placeholderTextColor={colors.muted}
-            editable={!saving && !hashtagsFull}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="done"
-            style={styles.input}
+            <UnifiedPicker
+              label="Content format"
+              options={formats}
+              values={values.content_formats}
+              onValuesChange={(content_formats) => edit({ content_formats })}
+              multiple
+              placeholder="Choose content format"
+              disabled={saving}
+            />
+            <UnifiedPicker
+              label="Caption language"
+              options={languages}
+              value={values.caption_language}
+              onChange={(caption_language) => edit({ caption_language })}
+              disabled={saving}
+            />
+            <UnifiedPicker
+              label="Primary category"
+              options={categories}
+              value={values.primary_category}
+              onChange={(primary_category) =>
+                edit({
+                  primary_category,
+                  primary_category_other: primary_category === "other" ? values.primary_category_other : "",
+                })
+              }
+              placeholder="Not set"
+              otherOptionValue="other"
+              otherValue={values.primary_category_other}
+              onOtherValueChange={(primary_category_other) => edit({ primary_category_other })}
+              otherPlaceholder="Write your category"
+              otherMaxLength={120}
+              disabled={saving}
+            />
+            <UnifiedPicker
+              label="Audience age range"
+              options={ages}
+              values={values.audience_age_ranges}
+              onValuesChange={(audience_age_ranges) => edit({ audience_age_ranges })}
+              multiple
+              placeholder="Choose audience age range"
+              disabled={saving}
+            />
+            <Button label={saveLabel} onPress={save} disabled={saveDisabled} />
+          </>
+        ) : error ? (
+          <Button
+            label="Retry Quick setup"
+            onPress={() => {
+              setError("");
+              setRetry((count) => count + 1);
+            }}
+            secondary
           />
-          {cleanHashtag(hashtagInput) && !hashtagsFull ? (
-            <Button label="Add hashtag" onPress={addHashtag} disabled={saving} secondary />
-          ) : null}
-          <View style={styles.hashtags}>
-            {hashtags.map((hashtag) => (
-              <View key={hashtag} style={styles.chip}>
-                <Text style={styles.chipText}>{hashtag}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${hashtag}`}
-                  disabled={saving}
-                  hitSlop={6}
-                  onPress={() => edit({ preferred_hashtags: hashtags.filter((item) => item !== hashtag) })}
-                >
-                  <Text style={styles.chipText}>×</Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        </View>
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        <Button label={saveLabel} onPress={save} disabled={saveDisabled} />
+        ) : (
+          <Text style={styles.loading}>Loading Quick setup…</Text>
+        )}
       </View>
-    ) : null}
+      {values ? (
+        <View style={styles.card} testID="account-context">
+          <Text accessibilityRole="header" style={styles.heading}>
+            Account context
+          </Text>
+          {contextFields.map(([key, label, limit, placeholder]) => (
+            <View key={key} style={styles.field}>
+              <Text style={styles.label}>{label}</Text>
+              <TextInput
+                accessibilityLabel={label}
+                value={values[key]}
+                onChangeText={(text) => edit({ [key]: text })}
+                placeholder={placeholder}
+                placeholderTextColor={colors.muted}
+                editable={!saving}
+                multiline
+                maxLength={limit}
+                style={[styles.input, styles.textarea]}
+              />
+              <Text style={styles.counter}>
+                {values[key].length}/{limit}
+              </Text>
+            </View>
+          ))}
+          <View style={styles.field}>
+            <Text style={styles.label}>Preferred hashtags</Text>
+            <TextInput
+              accessibilityLabel="Preferred hashtags"
+              value={hashtagInput}
+              onChangeText={setHashtagInput}
+              onSubmitEditing={addHashtag}
+              placeholder={hashtagsFull ? "Maximum of 10 hashtags reached" : "Type a hashtag and press Enter"}
+              placeholderTextColor={colors.muted}
+              editable={!saving && !hashtagsFull}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              style={styles.input}
+            />
+            {cleanHashtag(hashtagInput) && !hashtagsFull ? (
+              <Button label="Add hashtag" onPress={addHashtag} disabled={saving} secondary />
+            ) : null}
+            <View style={styles.hashtags}>
+              {hashtags.map((hashtag) => (
+                <View key={hashtag} style={styles.chip}>
+                  <Text style={styles.chipText}>{hashtag}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${hashtag}`}
+                    disabled={saving}
+                    hitSlop={6}
+                    onPress={() => edit({ preferred_hashtags: hashtags.filter((item) => item !== hashtag) })}
+                  >
+                    <Text style={styles.chipText}>×</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          </View>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <Button label={saveLabel} onPress={save} disabled={saveDisabled} />
+        </View>
+      ) : null}
     </>
   );
 }
@@ -306,6 +319,13 @@ const styles = StyleSheet.create({
   textarea: { minHeight: 112, textAlignVertical: "top" },
   counter: { color: colors.muted, fontSize: 11, textAlign: "right" },
   hashtags: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderRadius: 999, backgroundColor: colors.selected },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 8,
+    borderRadius: 999,
+    backgroundColor: colors.selected,
+  },
   chipText: { color: colors.selectedInk, fontWeight: "700" },
 });

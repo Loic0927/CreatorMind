@@ -8,7 +8,6 @@ import struct
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -76,18 +75,20 @@ def load_tiktok_cover(url: str | None) -> InstagramMediaInput:
         return InstagramMediaInput(reason="download_failed")
 
 
+def instagram_media_url(media: Any) -> str | None:
+    if str(getattr(media, "media_type", "") or "").upper() in VIDEO_TYPES:
+        return getattr(media, "media_url", None)
+    return getattr(media, "thumbnail_url", None) or getattr(media, "media_url", None)
+
+
 def _download_media(media: Any) -> InstagramMediaInput:
     media_type = str(getattr(media, "media_type", "") or "").upper()
     if media_type not in VIDEO_TYPES | IMAGE_TYPES:
         return InstagramMediaInput(reason="unsupported_type")
     is_video = media_type in VIDEO_TYPES
-    url = (
-        getattr(media, "media_url", None)
-        if is_video
-        else getattr(media, "thumbnail_url", None) or getattr(media, "media_url", None)
-    )
+    url = instagram_media_url(media)
     if not url:
-        return InstagramMediaInput(reason="download_failed")
+        return InstagramMediaInput(reason="missing_media_url" if is_video else "download_failed")
 
     parsed = urlparse(str(url))
     hostname = (parsed.hostname or "").lower()
@@ -114,7 +115,7 @@ def _download_media(media: Any) -> InstagramMediaInput:
             if length and int(length) > maximum:
                 return InstagramMediaInput(reason="too_large")
             content = response.read(maximum + 1)
-    except (HTTPError, URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return InstagramMediaInput(reason="download_failed")
 
     if len(content) > maximum:

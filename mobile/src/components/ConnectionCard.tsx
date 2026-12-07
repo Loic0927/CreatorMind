@@ -3,7 +3,13 @@ import { StyleSheet, Text, View } from "react-native";
 import { colors } from "../theme/colors";
 import { Button } from "./ui";
 
-export function ConnectionCard({ platform, handle, action, onPress, children }: {
+export function ConnectionCard({
+  platform,
+  handle,
+  action,
+  onPress,
+  children,
+}: {
   platform: "Instagram" | "TikTok";
   handle?: string;
   action: string;
@@ -27,7 +33,14 @@ export function ConnectionHelp({ children }: { children: ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 18, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 12 },
+  card: {
+    padding: 18,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+    gap: 12,
+  },
   eyebrow: { color: colors.muted, fontSize: 12, fontWeight: "800", letterSpacing: 0.8, textTransform: "uppercase" },
   name: { fontWeight: "900", color: colors.ink, fontSize: 18 },
   helper: { color: colors.muted, fontSize: 12, lineHeight: 18 },

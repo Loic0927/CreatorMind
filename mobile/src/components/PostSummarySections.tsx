@@ -20,7 +20,7 @@ export function FeedbackBlock({
         <View style={styles.evidenceList}>
           {value.map(({ fact_id, statement }) => (
             <View key={`${fact_id}-${statement}`} style={styles.evidenceRow}>
-              <Text style={styles.bullet}>{"\u2022"}</Text>
+              <Text style={styles.body}>{"\u2022"}</Text>
               <Text style={[styles.body, styles.evidenceText]}>{statement}</Text>
             </View>
           ))}
@@ -108,6 +108,5 @@ const styles = StyleSheet.create({
   },
   evidenceList: { gap: 4 },
   evidenceRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  bullet: { color: colors.ink, lineHeight: 21 },
   evidenceText: { flex: 1 },
 });

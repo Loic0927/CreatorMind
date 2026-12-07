@@ -10,14 +10,22 @@ it("cycles the ten frames every 100 ms and clears the timer when unmounted", asy
   try {
     const view = await render(<LoadingAnimation label="Preparing your insights" />);
     const visibleFrame = () =>
-      view.getAllByTestId("loading-frame", { includeHiddenElements: true }).findIndex((image) => StyleSheet.flatten(image.props.style).opacity === 1);
+      view
+        .getAllByTestId("loading-frame", { includeHiddenElements: true })
+        .findIndex((image) => StyleSheet.flatten(image.props.style).opacity === 1);
     expect(view.getByRole("progressbar", { name: "Preparing your insights" })).toBeTruthy();
     expect(visibleFrame()).toBe(0);
-    await act(() => { jest.advanceTimersByTime(100); });
+    await act(() => {
+      jest.advanceTimersByTime(100);
+    });
     expect(visibleFrame()).toBe(1);
-    await act(() => { jest.advanceTimersByTime(800); });
+    await act(() => {
+      jest.advanceTimersByTime(800);
+    });
     expect(visibleFrame()).toBe(9);
-    await act(() => { jest.advanceTimersByTime(100); });
+    await act(() => {
+      jest.advanceTimersByTime(100);
+    });
     expect(visibleFrame()).toBe(0);
     const timerIndex = setTimer.mock.calls.findIndex(([, delay]) => delay === 50);
     expect(timerIndex).toBeGreaterThanOrEqual(0);

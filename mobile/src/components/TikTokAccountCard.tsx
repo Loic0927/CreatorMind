@@ -1,7 +1,11 @@
 import type { TikTokConnection } from "../types";
 import { ConnectionCard, ConnectionHelp } from "./ConnectionCard";
 
-export function TikTokAccountCard({ connection, onConnect, onDisconnect }: {
+export function TikTokAccountCard({
+  connection,
+  onConnect,
+  onDisconnect,
+}: {
   connection: TikTokConnection;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -16,7 +20,8 @@ export function TikTokAccountCard({ connection, onConnect, onDisconnect }: {
       {!connection.connected ? (
         <>
           <ConnectionHelp>
-            Connect TikTok from web Settings. The current TikTok callback returns to the website and cannot reopen this app.
+            Connect TikTok from web Settings. The current TikTok callback returns to the website and cannot reopen this
+            app.
           </ConnectionHelp>
           {!connection.configured ? (
             <ConnectionHelp>TikTok Login Kit must also be configured on the server.</ConnectionHelp>
