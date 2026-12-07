@@ -116,6 +116,13 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
         "hashtags",
         "creator_context",
         "comments",
+        "post_type",
+        "retention",
+        "rewatch",
+        "discovery_curve",
+        "content_vs_retention",
+        "total_watch_time",
+        "media_analysis",
     }
     assert facts["hashtags"]["evidence"] == {
         "used": ["fursuitfriday", "中文"],
@@ -181,11 +188,12 @@ def test_long_video_is_bounded_by_offsets_or_unavailable(monkeypatch, caplog, ve
     clipped = media_inputs.load_instagram_media_input(media, "selected", supports_clipping=True, consented=True)
     assert clipped.end_offset_seconds == 60
     assert clipped.data == video
+    assert clipped.duration_seconds == 97
     with caplog.at_level(logging.INFO):
         unavailable = media_inputs.load_instagram_media_input(
             media, "selected", supports_clipping=False, consented=True
         )
-    assert report._media_fact(media, unavailable)["evidence"]["reason"] == "too_long"
+    assert unavailable.reason == "too_long"
     assert "tracked_post_id=selected reason=too_long" in caplog.text
     assert "private-reel" not in caplog.text
 
@@ -204,7 +212,7 @@ def test_media_download_failure_becomes_unavailable_fact(monkeypatch, caplog, co
     media = _item()["media"]
     with caplog.at_level(logging.INFO):
         result = media_inputs.load_instagram_media_input(media, "selected", supports_clipping=True, consented=True)
-    assert report._media_fact(media, result)["evidence"]["reason"] == reason
+    assert result.reason == reason
     assert f"tracked_post_id=selected reason={reason}" in caplog.text
     assert "private-reel" not in caplog.text
 
@@ -256,7 +264,7 @@ def test_gemini_uploads_large_video_with_offsets_and_cleans_up(monkeypatch, fail
     assert events == ["generate", "files/video"]
 
 
-def test_gemini_sdk_serializes_inline_clip_and_summary_schema():
+def test_gemini_sdk_serializes_inline_clip_and_media_schema():
     from google import genai
     from google.genai import types
 
@@ -267,8 +275,9 @@ def test_gemini_sdk_serializes_inline_clip_and_summary_schema():
         offsets = media["videoMetadata"]
         assert offsets.get("startOffset", offsets.get("start_offset")) == "0s"
         assert offsets.get("endOffset", offsets.get("end_offset")) == "60s"
-        performance = body["generationConfig"]["responseSchema"]["properties"]["performance"]
-        assert performance.get("minItems", performance.get("min_items")) == 2
+        properties = body["generationConfig"]["responseSchema"]["properties"]
+        assert "hook_first_3s" in properties
+        assert "key_moment_seconds" in properties
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Result"}]}}]})
 
     http_options = types.HttpOptions(client_args={"transport": httpx.MockTransport(respond)})
@@ -286,7 +295,7 @@ def test_gemini_sdk_serializes_inline_clip_and_summary_schema():
                 video_end_offset_seconds=60,
                 use_files_for_large_media=True,
                 response_mime_type="application/json",
-                response_schema=report.InstagramSummarySections.model_json_schema(),
+                response_schema=report.MediaObservations.model_json_schema(),
             )
             == "Result"
         )
@@ -364,10 +373,9 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     summary = entries["user", "summary:selected"]
     assert summary.provider == "template"
     sections = report.InstagramSummarySections.model_validate_json(summary.text)
-    assert sections.content == "Video content analysis requires AI data-use consent."
-    assert "No preferred hashtags are set." in sections.caption_hashtags
-    assert all(item.statement != sections.headline for item in sections.performance)
-    assert report._get(summary.facts_json, "media_content")["evidence"]["reason"] == "no_consent"
+    assert "no preferred hashtags are set" in sections.hashtags_note
+    assert all(item.meaning for item in sections.insights)
+    assert report._get(summary.facts_json, "media_analysis")["evidence"]["reason"] == "no_consent"
 
     items.append(peers[-1])
     analysis = build_post_analysis(selected, items, summary=None, audience_comments={}, now=NOW)
@@ -390,57 +398,262 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     selected["snapshots"].append(new_snapshot)
     result = report.report_feedback(repository, "user", "selected", selected, analysis, False, NOW)
     assert result["summary_status"] == "ready"
-    assert result["summary_sections"]["performance"]
+    assert result["summary_sections"]["insights"]
     assert result["comparison_feedback"] is None
     report.refresh_instagram_feedback("user", "selected")
     assert entries["user", "summary:selected"].input_hash != summary.input_hash
 
 
-def test_comparison_validator_rejects_unavailable_numbers_and_unqualified_citations():
+def _media_payload(moment=14):
+    return {
+        "format_type": "trick",
+        "hook_first_3s": "A paper shape is held up.",
+        "key_moment_seconds": moment,
+        "key_moment_description": "The folded paper opens into a star.",
+        "pacing": "medium",
+        "on_screen_text": "",
+        "spoken_summary": "",
+        "ending": "The star is held in frame.",
+    }
+
+
+def _media_fact(duration=20, moment=14):
+    return report.feedback._fact(
+        "media_analysis", "media_analysis", {**_media_payload(moment), "duration_seconds": duration}, "available", True
+    )
+
+
+def _diagnosis_payload(facts):
+    return report.summary_template(facts).model_dump(exclude={"post_type", "comments_note"})
+
+
+@pytest.mark.parametrize(
+    ("metrics", "tiktok", "label"),
+    [
+        ({"likes": 100, "shares": 20}, False, "share_driven"),
+        ({"likes": 100, "saves": 20}, False, "save_driven"),
+        ({"likes": 100, "comments": 10}, False, "conversation"),
+        ({"likes": 100, "shares": 20, "saves": 22, "comments": 13}, False, "conversation"),
+        ({"likes": 1000, "shares": 199, "saves": 199, "comments": 99}, False, "like_driven"),
+        ({"likes": None, "shares": 30}, False, "unknown"),
+        ({"likes": 0, "shares": 30}, False, "unknown"),
+        ({"likes": 50, "views": 1000, "shares": 20}, True, "like_driven"),
+        ({"likes": 50, "views": 1000, "shares": 200}, True, "share_driven"),
+    ],
+)
+def test_post_type_thresholds_and_platform_denominator(metrics, tiktok, label):
+    fact = report._get(report.diagnostic_facts(metrics, tiktok=tiktok), "post_type")
+    assert fact["value"] == label
+    assert fact["evidence"]["basis"] == ("views" if tiktok else "likes")
+    if tiktok:
+        assert fact["evidence"]["shares_per_view"] == metrics["shares"] / metrics["views"] * 100
+
+
+@pytest.mark.parametrize(
+    ("watch_ms", "duration", "expected"),
+    [
+        (20_020, 20, "loops"),
+        (20_000, 20, "strong"),
+        (12_000, 20, "strong"),
+        (11_980, 20, "moderate"),
+        (6000, 20, "moderate"),
+        (5980, 20, "early_drop"),
+        (0, 20, "early_drop"),
+        (None, 20, "unknown"),
+        (3500, None, "unknown"),
+    ],
+)
+def test_retention_thresholds(watch_ms, duration, expected):
+    facts = report.diagnostic_facts({"average_watch_time_ms": watch_ms}, media_analysis=_media_fact(duration))
+    assert report._get(facts, "retention")["value"] == expected
+
+
+@pytest.mark.parametrize(
+    ("milestone_views", "reach", "growth", "discovery", "rewatch"),
+    [
+        (800, 769, "", "front_loaded", "rewatched"),
+        (799, 770, "", "steady", "normal"),
+        (500, 800, "", "steady", "normal"),
+        (499, None, "", "long_tail", "unknown"),
+        (None, None, "still_growing", "still_growing", "unknown"),
+        (None, None, "", "unknown", "unknown"),
+    ],
+)
+def test_discovery_and_rewatch_boundaries(milestone_views, reach, growth, discovery, rewatch):
+    facts = report.diagnostic_facts(
+        {"views": 1000, "reach": reach, "total_watch_time_ms": 90300},
+        milestone_views=milestone_views,
+        growth_stage=growth,
+    )
+    assert report._get(facts, "discovery_curve")["value"] == discovery
+    assert report._get(facts, "rewatch")["value"] == rewatch
+    assert report._get(facts, "total_watch_time")["evidence"]["minutes"] == 1.5
+
+
+@pytest.mark.parametrize(
+    ("moment", "watch_ms", "expected"),
+    [
+        (14, 9000, "payoff_after_average_exit"),
+        (4, 5000, "weak_hook_signal"),
+        (10, 10000, "payoff_within_watch"),
+        (None, 10000, "unknown"),
+    ],
+)
+def test_content_vs_retention_compares_observed_moment_to_average(moment, watch_ms, expected):
+    facts = report.diagnostic_facts(
+        {"average_watch_time_ms": watch_ms},
+        media_analysis=_media_fact(moment=moment),
+    )
+    timing = report._get(facts, "content_vs_retention")
+    assert timing["value"] == expected
+    assert timing["evidence"] == {"key_moment_seconds": moment, "avg_watch_seconds": watch_ms / 1000}
+
+
+@pytest.mark.parametrize(
+    ("moment", "duration", "clip_end", "valid"),
+    [
+        (-0.1, 20, None, False),
+        (20, 20, None, True),
+        (20.1, 20, None, False),
+        (61, 90, 60, False),
+        (60, 90, 60, True),
+        (1, None, None, False),
+        (None, None, None, True),
+    ],
+)
+def test_media_timestamp_must_be_in_the_observed_span(moment, duration, clip_end, valid):
+    result, reason = report.validate_media_analysis(_media_payload(moment), duration, clip_end)
+    assert (result is not None) is valid
+    assert reason == (None if valid else "key_moment_out_of_range")
+
+
+@pytest.mark.parametrize("media_available", [True, False])
+def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypatch, media_available):
+    entries, _ = cache
+    selected = _item(average_watch_time_ms=9000, shares=41)
+    media = selected["media"]
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3-flash-preview")
+    monkeypatch.delenv("FEEDBACK_MEDIA_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("FEEDBACK_REQUEST_TIMEOUT_SECONDS", raising=False)
+    downloads = []
+    calls = []
+
+    def load(*_args, **_kwargs):
+        downloads.append(True)
+        if media_available:
+            return media_inputs.InstagramMediaInput(b"video", "video/mp4", duration_seconds=20)
+        return media_inputs.InstagramMediaInput(reason="too_large")
+
+    def generate(prompt, **request):
+        assert request["thinking_level"] == "low"
+        assert request["max_output_tokens"] == 4096
+        calls.append(request)
+        if request.get("image_bytes"):
+            assert request["timeout_ms"] == 90000
+            return json.dumps(_media_payload())
+        assert request["timeout_ms"] == 30000
+        facts = json.loads(prompt.removeprefix("FACTS_JSON="))
+        assert report._get(facts, "media_analysis")["qualifies"] is media_available
+        return json.dumps(_diagnosis_payload(facts))
+
+    monkeypatch.setattr(report, "load_instagram_media_input", load)
+    monkeypatch.setattr(report, "generate_gemini_content", generate)
+    for views in (1200, 1300):
+        selected["latest"].views = views
+        media_fact = report.get_media_analysis("user", "selected", media, consented=True)
+        facts = report.build_summary_facts(selected, "", _comments(consented=True), media_fact)
+        result = report._generate_sections(
+            "user",
+            "selected",
+            facts,
+            report.InstagramSummarySections,
+            consented=True,
+            retry_template_fallback=False,
+            snapshot_identity=(selected["latest"].id,),
+        )
+        assert len(result.insights) == 3
+        assert entries["user", "summary:selected"].provider == "gemini"
+    assert downloads == [True]
+    assert len(calls) == (3 if media_available else 2)
+    media_fact = entries["user", "media_analysis:selected"].facts_json[0]
+    if media_available:
+        assert media_fact["evidence"]["duration_seconds"] == 20
+        assert result.insights[0].fact_id == "content_vs_retention"
+        assert "14 seconds" in result.insights[0].observation
+    else:
+        assert media_fact["evidence"]["reason"] == "too_large"
+
+
+def test_comparison_rejects_unsupported_numbers_citations_and_repeated_improvements():
     selected = _item()
     items = [selected, *[_item(f"peer-{index}") for index in range(6)]]
     analysis = build_post_analysis(selected, items, summary=None, audience_comments={}, now=NOW)
     summary_facts = report.build_summary_facts(selected, "", _comments())
-    summary = report.summary_template(summary_facts, consented=False, is_video=True)
-    summary.headline = "The post had 99999 views."
+    summary = report.summary_template(summary_facts)
     facts = report.build_comparison_facts(selected, items, analysis, summary, summary_facts, "", NOW)
     payload = report.comparison_template(facts).model_dump()
-    assert report.validate_sections(payload, report.InstagramComparisonSections, facts)
-    assert not report.validate_sections(
-        payload | {"overview": summary.headline}, report.InstagramComparisonSections, facts
-    )
-    assert not report.validate_sections(
-        payload | {"improvements": [{"fact_id": "audience_description", "statement": "Show the result first."}]},
-        report.InstagramComparisonSections,
-        facts,
-    )
-    assert not report.validate_sections(
-        payload | {"improvements": [{"fact_id": "comparison_rows", "statement": "Add the #中文 hashtag."}]},
-        report.InstagramComparisonSections,
-        facts,
-    )
+    assert report.validate_sections(payload, report.InstagramComparisonSections, facts)[1] is None
+    for modified, reason in [
+        (payload | {"overview": "The post had 99999 views."}, "numbers_not_supplied"),
+        (
+            payload | {"improvements": [{"fact_id": "comparison_rows", "statement": "Add the #?? hashtag."}]},
+            "unsupported_hashtag_suggestion",
+        ),
+        (
+            payload | {"improvements": [{"fact_id": "audience_description", "statement": "Show the result first."}]},
+            "bad_fact_id",
+        ),
+        (
+            payload | {"improvements": [{"fact_id": "comparison_rows", "statement": summary.improve[0].statement}]},
+            "repeated_improvement",
+        ),
+        ({"overview": "x"}, "schema"),
+    ]:
+        assert report.validate_sections(modified, report.InstagramComparisonSections, facts) == (None, reason)
 
 
-def test_summary_retries_invalid_gemini_payload_and_uses_template(cache, monkeypatch):
+@pytest.mark.parametrize(
+    ("key", "statement", "reason"),
+    [
+        ("meaning", "This may be because the payoff arrived later.", None),
+        ("observation", "People left because the payoff arrived later.", "causal_language"),
+        ("observation", "This post recorded 98765 views.", "numbers_not_supplied"),
+        ("meaning", "This post had more views than other posts.", "peer_language"),
+        ("meaning", "The new opener will improve watch time.", "predictive_language"),
+    ],
+)
+def test_summary_checks_observation_and_meaning_separately(key, statement, reason):
+    facts = report.build_summary_facts(_item(), "", _comments())
+    payload = _diagnosis_payload(facts)
+    payload["insights"][0][key] = statement
+    assert report.validate_sections(payload, report.SummaryDiagnosis, facts)[1] == reason
+
+
+@pytest.mark.parametrize("failure", ["schema", "truncated", "numbers_not_supplied"])
+def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, failure):
     entries, _ = cache
-    selected = _item()
-    facts = report.build_summary_facts(selected, "", _comments(consented=True))
-    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
-    monkeypatch.setattr(
-        report, "load_instagram_media_input", lambda *_, **__: media_inputs.InstagramMediaInput(reason="too_large")
+    facts = report.build_summary_facts(
+        _item(average_watch_time_ms=4000),
+        "",
+        _comments(consented=True),
+        report._unavailable_media_fact("timeout") | {"evidence": {"reason": "timeout", "duration_seconds": 20}},
     )
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
-    calls = []
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    statuses = []
 
-    def generate(prompt, **request):
-        sent = json.loads(prompt.removeprefix("FACTS_JSON="))
-        assert report._get(sent, "media_content")["evidence"]["reason"] == "too_large"
-        assert request["image_bytes"] is None
-        assert request["response_schema"]["properties"]["performance"]["minItems"] == 2
-        calls.append(prompt)
-        return json.dumps({"headline": "999999 views"})
+    def generate(_prompt, **request):
+        assert "image_bytes" not in request
+        if failure == "schema":
+            return "{}"
+        if failure == "truncated":
+            return report.GeminiGeneration(text='{"partial":', finish_reason="MAX_TOKENS")
+        return json.dumps(_diagnosis_payload(facts) | {"verdict": "There were 999999 views."})
 
     monkeypatch.setattr(report, "generate_gemini_content", generate)
+    monkeypatch.setattr(
+        report.feedback, "_log", lambda _id, _provider, _model, _hash, status, *_args, **_kw: statuses.append(status)
+    )
     result = report._generate_sections(
         "user",
         "selected",
@@ -448,37 +661,21 @@ def test_summary_retries_invalid_gemini_payload_and_uses_template(cache, monkeyp
         report.InstagramSummarySections,
         consented=True,
         retry_template_fallback=False,
-        summary_media=selected["media"],
-        snapshot_identity=(selected["latest"].id,),
     )
-    assert len(calls) == 2
-    assert result.content == "Video content could not be analyzed this time."
+    assert statuses == [f"invalid:{failure}"] * 2
     assert entries["user", "summary:selected"].provider == "template"
+    assert len(result.insights) == 3 and all(item.meaning for item in result.insights)
+    assert "Recorded metrics:" not in result.model_dump_json()
+    assert any(item.fact_id == "retention" for item in result.insights)
 
 
-def test_summary_keeps_unavailable_media_content_grounded_in_the_availability_fact():
-    selected = _item()
-    facts = report.build_summary_facts(selected, "", _comments())
-    facts.append(report._media_fact(selected["media"], media_inputs.InstagramMediaInput(reason="too_long")))
-    payload = report.summary_template(facts, consented=True, is_video=True).model_dump()
-    payload["content"] = "Could not read the video content."
-    assert report.validate_sections(payload, report.InstagramSummarySections, facts)
-    payload["content"] += " The tutorial shows a presenter demonstrating the technique."
-    assert not report.validate_sections(payload, report.InstagramSummarySections, facts)
-
-
-def test_audit_failure_does_not_prevent_summary_cache_from_becoming_ready(cache, monkeypatch):
+def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monkeypatch):
     entries, repository = cache
     selected = _item(views=1956, reach=1575, engagement_rate=8.3)
     selected["media"].caption = "A tutorial #Boost #2026"
     facts = report.build_summary_facts(selected, "", _comments(consented=True))
     monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
     monkeypatch.setattr(report, "get_account_context", lambda _: "")
-    monkeypatch.setattr(
-        report,
-        "load_instagram_media_input",
-        lambda *_, **__: media_inputs.InstagramMediaInput(reason="download_failed"),
-    )
 
     def provider_error(*_args, **_kwargs):
         raise report.GeminiUpstreamError("Provider unavailable")
@@ -491,8 +688,7 @@ def test_audit_failure_does_not_prevent_summary_cache_from_becoming_ready(cache,
     analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
     pending = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert pending["summary_status"] == "pending"
-    assert "1956 views" in pending["summary_sections"]["headline"]
-
+    assert all(item["meaning"] for item in pending["summary_sections"]["insights"])
     report._generate_sections(
         "user",
         "selected",
@@ -500,11 +696,9 @@ def test_audit_failure_does_not_prevent_summary_cache_from_becoming_ready(cache,
         report.InstagramSummarySections,
         consented=True,
         retry_template_fallback=False,
-        summary_media=selected["media"],
         snapshot_identity=(selected["latest"].id,),
     )
-
     result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert entries["user", "summary:selected"].provider == "template"
     assert result["summary_status"] == "ready"
-    assert "#boost" in result["summary_sections"]["caption_hashtags"]
+    assert "#boost" in result["summary_sections"]["hashtags_note"]

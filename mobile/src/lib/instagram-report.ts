@@ -46,8 +46,8 @@ export function scheduleFeedbackRefresh<T>(
   load: () => Promise<T>,
   update: (value: T) => void,
   nextDelay: (value: T) => number | null,
+  maxAttempts = 18,
 ) {
-  const maxAttempts = 18;
   let attempts = 0;
   let active = true;
   const poll = () => {

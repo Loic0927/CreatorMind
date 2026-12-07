@@ -129,7 +129,10 @@ export function TikTokPostTab({
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
               {analysis.summary_sections ? (
-                <PostSummarySections summary={analysis.summary_sections} />
+                <PostSummarySections
+                  summary={analysis.summary_sections}
+                  pendingLabel={summaryPending ? "Analyzing post signals…" : undefined}
+                />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
               )}

@@ -11,14 +11,15 @@ from backend.services.instagram_feedback import (
     InstagramSummarySections,
     _generate_sections,
     _percentage,
+    _unavailable_media_fact,
     cached_tiktok_summary,
+    diagnostic_facts,
     post_context_facts,
     summary_template,
 )
 from backend.storage.tiktok_repository import get_tiktok_repository
 
 COMMENT_MESSAGE = "TikTok Display API provides the public comment count, but not comment text."
-CONTENT_MESSAGE = "Video content is unavailable through the TikTok Display API."
 LOGGER = logging.getLogger("postbridge.feedback")
 _SUMMARY_LOCK = Lock()
 _SUMMARIES_RUNNING: set[tuple[str, str]] = set()
@@ -39,9 +40,9 @@ def _summary_facts(post: dict, context: str) -> list[dict]:
     return [
         _fact("post_metrics", "post_metrics", {**metrics, "age_hours": age_hours}, "", True),
         _fact("metric_ratios", "metric_ratios", ratios, "", any(value is not None for value in ratios.values())),
-        _fact("growth_stage", "growth_stage", {}, "", False),
+        *diagnostic_facts(metrics, tiktok=True),
         *post_context_facts(post.get("caption") or "", context),
-        _fact("media_content", "media_content", {"availability_message": CONTENT_MESSAGE}, "unavailable", False),
+        _unavailable_media_fact("display_api_unavailable"),
         _fact(
             "comments",
             "comments",
@@ -57,7 +58,7 @@ def tiktok_summary(user_id: str, post: dict) -> tuple[InstagramSummarySections, 
     consented = has_ai_processing_consent(user_id)
     if consented and (cached := cached_tiktok_summary(user_id, post["id"], facts)):
         return cached, False
-    return summary_template(facts, consented=consented, is_video=True, content_notice=CONTENT_MESSAGE), consented
+    return summary_template(facts), consented
 
 
 def refresh_tiktok_summary(user_id: str, tracked_id: str, *, retry_template_fallback: bool = False) -> None:

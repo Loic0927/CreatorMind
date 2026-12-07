@@ -174,7 +174,10 @@ export function TikTokTrackingReport({
           {analysis?.summary_sections || analysis?.summary ? (
             <Card title="Summary">
               {analysis.summary_sections ? (
-                <PostSummarySections summary={analysis.summary_sections} />
+                <PostSummarySections
+                  summary={analysis.summary_sections}
+                  pendingLabel={summaryPending ? "Analyzing post signals…" : undefined}
+                />
               ) : summarySections ? (
                 <Summary section={summarySections} />
               ) : (

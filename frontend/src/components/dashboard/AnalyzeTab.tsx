@@ -168,6 +168,7 @@ export function AnalyzeTab({
       () => getTrackedPost(session, selectedId),
       setPost,
       (updated) => feedbackPollDelay(updated.analysis),
+      60,
     );
   }, [pollDelay, deleted, refreshing, selectedId, session]);
 
@@ -304,7 +305,16 @@ export function AnalyzeTab({
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
               {summary ? (
-                <PostSummarySections summary={summary} />
+                <PostSummarySections
+                  summary={summary}
+                  pendingLabel={
+                    analysis.summary_status === "pending"
+                      ? analysis.media_format === "Reel"
+                        ? "Analyzing video content…"
+                        : "Analyzing post content…"
+                      : undefined
+                  }
+                />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-muted">
                   {analysis.summary_status === "waiting_24h"

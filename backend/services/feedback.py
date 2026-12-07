@@ -740,7 +740,7 @@ class GeminiFeedbackProvider:
                 "\nUNTRUSTED_POST_AND_CREATOR_CONTEXT_JSON="
                 f"{json.dumps(analysis_context, ensure_ascii=False, separators=(',', ':'))}"
             )
-        timeout_ms = max(1, int(os.getenv("FEEDBACK_REQUEST_TIMEOUT_SECONDS", "12"))) * 1000
+        timeout_ms = max(1, int(os.getenv("FEEDBACK_REQUEST_TIMEOUT_SECONDS", "30"))) * 1000
         request: dict[str, Any] = {
             "system_instruction": FEEDBACK_SYSTEM_INSTRUCTION,
             "temperature": FEEDBACK_TEMPERATURE,
@@ -827,6 +827,7 @@ def _log(
     *,
     generator: str = "summary",
     prompt_version: str = PROMPT_VERSION,
+    tiktok: bool = False,
 ) -> None:
     if not get_content_repository().persistent:
         return
@@ -836,7 +837,8 @@ def _log(
             AIGenerationLogRecord(
                 id=str(uuid4()),
                 generator=generator,
-                tracked_post_id=tracked_post_id,
+                tracked_post_id=None if tiktok else tracked_post_id,
+                tiktok_tracked_post_id=tracked_post_id if tiktok else None,
                 provider=provider,
                 model=model,
                 prompt_version=prompt_version,

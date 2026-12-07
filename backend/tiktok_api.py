@@ -149,7 +149,7 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
     return {
         "comparable": bool(ranges),
         "comparable_count": len(peers),
-        "summary": " ".join([summary.headline, *(item.statement for item in summary.performance)]),
+        "summary": " ".join([summary.verdict, *(item.observation for item in summary.insights)]),
         "summary_sections": summary.model_dump(),
         "summary_status": "pending" if pending else "ready",
         "stands_out": [row for row in ranges if row["status"] == "above"],

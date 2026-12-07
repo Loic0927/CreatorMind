@@ -647,15 +647,30 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
         {
             ("user-1", "summary:tracked-one"): SimpleNamespace(
                 text=instagram_feedback.InstagramSummarySections(
-                    headline="Stored summary.",
-                    content="Video content could not be analyzed this time.",
-                    performance=[
-                        {"fact_id": "post_metrics", "statement": "Views were recorded."},
-                        {"fact_id": "metric_ratios", "statement": "Likes were recorded."},
+                    verdict="Stored summary.",
+                    insights=[
+                        {
+                            "fact_id": "post_metrics",
+                            "observation": "Views were recorded.",
+                            "meaning": "Views measure play volume.",
+                        },
+                        {
+                            "fact_id": "post_metrics",
+                            "observation": "Likes were recorded.",
+                            "meaning": "Likes measure a visible response.",
+                        },
+                        {
+                            "fact_id": "post_metrics",
+                            "observation": "Reach was recorded.",
+                            "meaning": "Reach counts accounts.",
+                        },
                     ],
-                    caption_hashtags="No preferred hashtags are set.",
-                    audience_fit="",
-                    comments="Comment text is unavailable.",
+                    worked=[{"fact_id": "post_metrics", "statement": "The post recorded interactions."}],
+                    improve=[{"fact_id": "post_metrics", "statement": "Show the result early."}],
+                    next_test="Compare the next opening using views.",
+                    hashtags_note="No preferred hashtags are set.",
+                    post_type="unknown",
+                    comments_note="Comment text is unavailable.",
                 ).model_dump_json(),
                 prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION,
                 provider="template",
@@ -696,7 +711,7 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
     assert len(load_calls) == 1
     assert load_calls[0][1]["active_only"] is False
     assert load_calls[0][1]["include_comments"] is True
-    assert result["analysis"]["summary_sections"]["headline"] == "Stored summary."
+    assert result["analysis"]["summary_sections"]["verdict"] == "Stored summary."
     assert "summary" not in result["analysis"]
     assert result["analysis"]["summary_status"] == "ready"
     assert result["analysis"]["audience_comments"] == {
@@ -729,14 +744,14 @@ def test_tracked_detail_shows_saved_metrics_when_summary_cache_is_empty_or_old(m
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(text="Legacy summary.")
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert "100 views" in result["analysis"]["summary_sections"]["headline"]
+    assert len(result["analysis"]["summary_sections"]["insights"]) == 3
     assert result["analysis"]["summary_status"] == "pending"
 
     content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(
         text="", provider="none", prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION
     )
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert "100 views" in result["analysis"]["summary_sections"]["headline"]
+    assert len(result["analysis"]["summary_sections"]["insights"]) == 3
     assert result["analysis"]["summary_status"] == "pending"
 
 

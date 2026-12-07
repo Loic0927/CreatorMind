@@ -30,20 +30,76 @@ export function FeedbackBlock({
   );
 }
 
-export function PostSummarySections({ summary }: { summary: InstagramSummarySections }) {
+const postTypeLabels = {
+  share_driven: "Share-driven",
+  save_driven: "Save-driven",
+  conversation: "Conversation",
+  like_driven: "Like-driven",
+  unknown: null,
+} satisfies Record<InstagramSummarySections["post_type"], string | null>;
+
+export function PostSummarySections({
+  summary,
+  pendingLabel,
+}: {
+  summary: InstagramSummarySections;
+  pendingLabel?: string;
+}) {
+  const postType = postTypeLabels[summary.post_type];
   return (
     <>
-      <FeedbackBlock value={summary.headline} highlighted />
-      <FeedbackBlock title="Content" value={summary.content} />
-      <FeedbackBlock title="Performance" value={summary.performance} />
-      <FeedbackBlock title="Caption & hashtags" value={summary.caption_hashtags} />
-      {summary.audience_fit ? <FeedbackBlock title="Audience fit" value={summary.audience_fit} /> : null}
-      <FeedbackBlock title="Comments" value={summary.comments} />
+      {pendingLabel ? (
+        <Text accessibilityLiveRegion="polite" style={styles.muted}>
+          {pendingLabel}
+        </Text>
+      ) : null}
+      <View style={[styles.summaryBlock, styles.diagnosisBlock, styles.verdictRow]}>
+        <Text style={[styles.body, styles.verdict]}>{summary.verdict}</Text>
+        {postType ? <Text style={styles.chip}>{postType}</Text> : null}
+      </View>
+      <View style={styles.summaryBlock}>
+        <Text style={styles.summaryLabel}>Key insights</Text>
+        {summary.insights.map(({ fact_id, observation, meaning }) => (
+          <View key={`${fact_id}-${observation}`} style={styles.insight}>
+            <Text style={[styles.body, styles.observation]}>{observation}</Text>
+            <Text style={styles.body}>{meaning}</Text>
+          </View>
+        ))}
+      </View>
+      <View style={styles.twoColumns}>
+        <View style={styles.column}>
+          <FeedbackBlock title="Worked" value={summary.worked} />
+        </View>
+        <View style={styles.column}>
+          <FeedbackBlock title="Improve" value={summary.improve} />
+        </View>
+      </View>
+      <FeedbackBlock title="Next test" value={summary.next_test} />
+      <View style={styles.insight}>
+        <Text style={styles.muted}>{summary.hashtags_note}</Text>
+        <Text style={styles.muted}>{summary.comments_note}</Text>
+      </View>
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  muted: { color: colors.muted, fontSize: 12, lineHeight: 18 },
+  verdictRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start" },
+  verdict: { flexGrow: 1, flexBasis: 180, fontWeight: "700" },
+  chip: {
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  insight: { gap: 3 },
+  observation: { fontWeight: "700" },
+  twoColumns: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
+  column: { flex: 1, minWidth: 0 },
   body: { color: colors.ink, lineHeight: 21 },
   summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
   diagnosisBlock: { backgroundColor: colors.selected },

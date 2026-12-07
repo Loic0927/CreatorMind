@@ -190,8 +190,8 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
     assert len(analysis["usual_ranges"]) == 5
     summary = analysis["summary_sections"]
     assert analysis["summary_status"] == "ready"
-    assert "Views 300" in summary["performance"][0]["statement"]
-    assert all("usual range" not in item["statement"] for item in summary["performance"])
+    assert summary["post_type"] == "like_driven"
+    assert all("usual range" not in item["observation"] for item in summary["insights"])
 
 
 @pytest.mark.parametrize("response", ["valid", "missing_section", "unsupported_number", "provider_error"])
@@ -211,21 +211,16 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
         assert metrics["engagement_rate"] == 58.6
         assert instagram_feedback._get(facts, "metric_ratios")["evidence"]["likes_per_view"] == 47.1
         assert not any(fact["id"] == "comparison_rows" for fact in facts)
-        assert kwargs["image_bytes"] is None
+        assert "image_bytes" not in kwargs
         calls.append(prompt)
         if response == "provider_error":
             raise instagram_feedback.GeminiUpstreamError("provider temporarily unavailable")
-        payload = instagram_feedback.summary_template(
-            facts,
-            consented=True,
-            is_video=True,
-            content_notice=tiktok_feedback.CONTENT_MESSAGE,
-        ).model_dump()
-        payload["headline"] = "The video received 87 recorded views."
+        payload = instagram_feedback.summary_template(facts).model_dump(exclude={"post_type", "comments_note"})
+        payload["verdict"] = "The video received 87 recorded views."
         if response == "missing_section":
-            del payload["comments"]
+            del payload["next_test"]
         if response == "unsupported_number":
-            payload["headline"] = "The video received 9000 recorded views."
+            payload["verdict"] = "The video received 9000 recorded views."
         return json.dumps(payload)
 
     monkeypatch.setattr(instagram_feedback, "generate_gemini_content", gemini)
@@ -234,16 +229,14 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     result = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)["analysis"]
     assert not calls
     assert result["summary_status"] == "pending"
-    assert "87 views" in result["summary_sections"]["headline"]
-    assert result["summary_sections"]["content"] == tiktok_feedback.CONTENT_MESSAGE
+    assert len(result["summary_sections"]["insights"]) == 3
 
     asyncio.run(tasks())
-    assert len(calls) == (1 if response in {"valid", "provider_error"} else 2)
+    assert len(calls) == (2 if response in {"missing_section", "unsupported_number"} else 1)
     cached = tiktok_api.tracked_post(post["id"], user=user, background_tasks=BackgroundTasks())["analysis"]
     assert cached["summary_status"] == "ready"
-    assert cached["summary_sections"]["headline"] == (
-        "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["headline"]
-    )
+    expected = "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["verdict"]
+    assert cached["summary_sections"]["verdict"] == expected
     assert cached["audience_comments"]["state"] == "unavailable"
 
 
@@ -279,10 +272,9 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     assert not analysis["comparable"]
     assert analysis["comparable_count"] == 1
     assert analysis["usual_ranges"] == []
-    evidence = analysis["summary_sections"]["performance"]
-    assert len(evidence) >= 2
-    expected = "Views 0" if "views" in metrics else "Likes 1000000" if "likes" in metrics else "No metric totals"
-    assert expected in evidence[0]["statement"]
+    evidence = analysis["summary_sections"]["insights"]
+    assert len(evidence) == 3
+    assert all(item["meaning"] for item in evidence)
 
 
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):

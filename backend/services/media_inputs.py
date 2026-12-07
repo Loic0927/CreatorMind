@@ -23,6 +23,7 @@ class InstagramMediaInput:
     mime_type: str | None = None
     end_offset_seconds: int | None = None
     reason: str | None = None
+    duration_seconds: float | None = None
 
 
 def _download_media(media: Any) -> InstagramMediaInput:
@@ -110,9 +111,11 @@ def mp4_duration_seconds(data: bytes) -> float | None:
     return duration / scale if scale and 0 < duration < unknown else None
 
 
-def unavailable_media(tracked_post_id: str, reason: str) -> InstagramMediaInput:
+def unavailable_media(
+    tracked_post_id: str, reason: str, *, duration_seconds: float | None = None
+) -> InstagramMediaInput:
     LOGGER.info("instagram_feedback_media_unavailable tracked_post_id=%s reason=%s", tracked_post_id, reason)
-    return InstagramMediaInput(reason=reason)
+    return InstagramMediaInput(reason=reason, duration_seconds=duration_seconds)
 
 
 def load_instagram_media_input(
@@ -128,6 +131,7 @@ def load_instagram_media_input(
         duration = mp4_duration_seconds(result.data)
         if duration is not None and duration > VIDEO_LIMIT_SECONDS:
             if not supports_clipping:
-                return unavailable_media(tracked_post_id, "too_long")
-            return InstagramMediaInput(result.data, result.mime_type, VIDEO_LIMIT_SECONDS)
+                return unavailable_media(tracked_post_id, "too_long", duration_seconds=duration)
+            return InstagramMediaInput(result.data, result.mime_type, VIDEO_LIMIT_SECONDS, duration_seconds=duration)
+        return InstagramMediaInput(result.data, result.mime_type, duration_seconds=duration)
     return result

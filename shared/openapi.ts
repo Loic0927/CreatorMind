@@ -851,6 +851,15 @@ export interface components {
             /** Statement */
             statement: string;
         };
+        /** DiagnosticInsight */
+        DiagnosticInsight: {
+            /** Fact Id */
+            fact_id: string;
+            /** Meaning */
+            meaning: string;
+            /** Observation */
+            observation: string;
+        };
         /** DraftCreate */
         DraftCreate: {
             /**
@@ -1121,18 +1130,25 @@ export interface components {
         };
         /** InstagramSummarySections */
         InstagramSummarySections: {
-            /** Audience Fit */
-            audience_fit: string;
-            /** Caption Hashtags */
-            caption_hashtags: string;
-            /** Comments */
-            comments: string;
-            /** Content */
-            content: string;
-            /** Headline */
-            headline: string;
-            /** Performance */
-            performance: components["schemas"]["CitedStatement"][];
+            /** Comments Note */
+            comments_note: string;
+            /** Hashtags Note */
+            hashtags_note: string;
+            /** Improve */
+            improve: components["schemas"]["CitedStatement"][];
+            /** Insights */
+            insights: components["schemas"]["DiagnosticInsight"][];
+            /** Next Test */
+            next_test: string;
+            /**
+             * Post Type
+             * @enum {string}
+             */
+            post_type: "share_driven" | "save_driven" | "conversation" | "like_driven" | "unknown";
+            /** Verdict */
+            verdict: string;
+            /** Worked */
+            worked: components["schemas"]["CitedStatement"][];
         };
         /** InstagramTrackedDetail */
         InstagramTrackedDetail: {

@@ -332,14 +332,17 @@ class AIGenerationLogRecord(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     generator: Mapped[str] = mapped_column(String(64), nullable=False)
-    tracked_post_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("tracked_posts.id", ondelete="CASCADE"), nullable=False, index=True
+    tracked_post_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("tracked_posts.id", ondelete="CASCADE"), index=True
+    )
+    tiktok_tracked_post_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("tiktok_tracked_posts.id", ondelete="CASCADE"), index=True
     )
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
     prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     token_usage: Mapped[dict | None] = mapped_column(JSON)
     raw_response: Mapped[str | None] = mapped_column(Text)

@@ -129,12 +129,30 @@ describe("AnalyzeTab", () => {
       comparable_count: 6,
       summary_status: "ready",
       summary_sections: {
-        headline: "The post was still accumulating attention.",
-        content: "The video shows a tutorial.",
-        performance: [{ fact_id: "metric_ratios", statement: "Likes were 10% of reach." }],
-        caption_hashtags: "No preferred hashtags are set.",
-        audience_fit: "The topic fits the account's audience.",
-        comments: "Comment text is unavailable.",
+        verdict: "Sharing was the clearest signal.",
+        post_type: "share_driven",
+        insights: [
+          {
+            fact_id: "post_type",
+            observation: "Shares led interactions.",
+            meaning: "The format may be easy to pass along.",
+          },
+          {
+            fact_id: "retention",
+            observation: "The average watch span was short.",
+            meaning: "An earlier payoff is worth testing.",
+          },
+          {
+            fact_id: "media_analysis",
+            observation: "The reveal comes late.",
+            meaning: "Some viewers may miss the result.",
+          },
+        ],
+        worked: [{ fact_id: "post_type", statement: "Keep the recognizable format." }],
+        improve: [{ fact_id: "retention", statement: "Preview the result earlier." }],
+        next_test: "Test an earlier payoff and compare average watch time.",
+        hashtags_note: "No preferred hashtags are set.",
+        comments_note: "Comment text is unavailable.",
       },
       comparison_feedback_status: "ready",
       comparison_feedback: {
@@ -152,19 +170,17 @@ describe("AnalyzeTab", () => {
     expect(await screen.findByText("Mixed")).toBeInTheDocument();
     for (const label of [
       "Summary",
-      "Content",
-      "Performance",
-      "Caption & hashtags",
-      "Audience fit",
-      "Comments",
       "How this post compares",
       "Strengths",
       "Needs work",
       "Audience reaction",
       "What to improve",
-      "Next test",
+      "Key insights",
+      "Worked",
+      "Improve",
+      "Share-driven",
       "Audience comments",
-      "Likes were 10% of reach.",
+      "The format may be easy to pass along.",
       "Saves were below the usual range.",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();

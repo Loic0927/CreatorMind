@@ -146,6 +146,7 @@ function InstagramTrackingReport({
       () => getTrackedPost(accessToken, postId),
       setPost,
       (updated) => feedbackPollDelay(updated.analysis),
+      60,
     );
   }, [accessToken, pollDelay, postId, refreshing]);
 
@@ -228,7 +229,16 @@ function InstagramTrackingReport({
             (summary || analysis.summary_status === "waiting_24h" || analysis.summary_status === "pending") ? (
               <Card title="Summary">
                 {summary ? (
-                  <PostSummarySections summary={summary} />
+                  <PostSummarySections
+                    summary={summary}
+                    pendingLabel={
+                      analysis.summary_status === "pending"
+                        ? analysis.media_format === "Reel"
+                          ? "Analyzing video content…"
+                          : "Analyzing post content…"
+                        : undefined
+                    }
+                  />
                 ) : (
                   <Text style={styles.muted}>
                     {analysis.summary_status === "waiting_24h"

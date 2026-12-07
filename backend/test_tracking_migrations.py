@@ -86,5 +86,21 @@ def test_retirement_migration_preserves_populated_raw_snapshot(tmp_path, monkeyp
     assert {"scheduled_for", "milestone_hours", "source", "lateness_seconds"} <= columns
     assert not {"target_hour", "collection_type"} & columns
     assert "instagram_insight_collection_jobs" in inspect(engine).get_table_names()
+    log_columns = {column["name"]: column for column in inspect(engine).get_columns("ai_generation_log")}
+    assert log_columns["status"]["type"].length == 64
+    assert log_columns["tracked_post_id"]["nullable"]
+    assert "tiktok_tracked_post_id" in log_columns
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO ai_generation_log "
+                "(id, generator, tracked_post_id, provider, model, prompt_version, input_hash, status, created_at) "
+                "VALUES ('log', 'summary', 't', 'gemini', 'model', 'v3', 'hash', 'invalid:numbers_not_supplied', :now)"
+            ),
+            {"now": now},
+        )
+    command.downgrade(_config(), "20261125_0019")
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT status FROM ai_generation_log WHERE id = 'log'")) == "invalid"
     command.downgrade(_config(), "20261029_0010")
     assert "instagram_insight_collection_jobs" in inspect(engine).get_table_names()

@@ -292,6 +292,33 @@
         "title": "CitedStatement",
         "type": "object"
       },
+      "DiagnosticInsight": {
+        "additionalProperties": false,
+        "properties": {
+          "fact_id": {
+            "minLength": 1,
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "meaning": {
+            "minLength": 1,
+            "title": "Meaning",
+            "type": "string"
+          },
+          "observation": {
+            "minLength": 1,
+            "title": "Observation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact_id",
+          "observation",
+          "meaning"
+        ],
+        "title": "DiagnosticInsight",
+        "type": "object"
+      },
       "DraftCreate": {
         "properties": {
           "caption": {
@@ -1153,47 +1180,73 @@
       "InstagramSummarySections": {
         "additionalProperties": false,
         "properties": {
-          "audience_fit": {
-            "title": "Audience Fit",
+          "comments_note": {
+            "title": "Comments Note",
             "type": "string"
           },
-          "caption_hashtags": {
+          "hashtags_note": {
             "minLength": 1,
-            "title": "Caption Hashtags",
+            "title": "Hashtags Note",
             "type": "string"
           },
-          "comments": {
-            "minLength": 1,
-            "title": "Comments",
-            "type": "string"
-          },
-          "content": {
-            "minLength": 1,
-            "title": "Content",
-            "type": "string"
-          },
-          "headline": {
-            "minLength": 1,
-            "title": "Headline",
-            "type": "string"
-          },
-          "performance": {
+          "improve": {
             "items": {
               "$ref": "#/components/schemas/CitedStatement"
             },
-            "maxItems": 4,
-            "minItems": 2,
-            "title": "Performance",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Improve",
+            "type": "array"
+          },
+          "insights": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticInsight"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Insights",
+            "type": "array"
+          },
+          "next_test": {
+            "minLength": 1,
+            "title": "Next Test",
+            "type": "string"
+          },
+          "post_type": {
+            "enum": [
+              "share_driven",
+              "save_driven",
+              "conversation",
+              "like_driven",
+              "unknown"
+            ],
+            "title": "Post Type",
+            "type": "string"
+          },
+          "verdict": {
+            "minLength": 1,
+            "title": "Verdict",
+            "type": "string"
+          },
+          "worked": {
+            "items": {
+              "$ref": "#/components/schemas/CitedStatement"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Worked",
             "type": "array"
           }
         },
         "required": [
-          "headline",
-          "content",
-          "performance",
-          "caption_hashtags",
-          "audience_fit",
-          "comments"
+          "verdict",
+          "insights",
+          "worked",
+          "improve",
+          "next_test",
+          "hashtags_note",
+          "post_type",
+          "comments_note"
         ],
         "title": "InstagramSummarySections",
         "type": "object"

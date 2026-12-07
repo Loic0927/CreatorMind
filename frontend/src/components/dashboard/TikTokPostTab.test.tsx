@@ -34,15 +34,30 @@ describe("TikTokPostTab", () => {
         summary: "This TikTok is ready for review.",
         summary_status: "pending",
         summary_sections: {
-          headline: "The post recorded 1234 views.",
-          content: "Video content is unavailable through the TikTok Display API.",
-          performance: [
-            { fact_id: "post_metrics", statement: "The post recorded 120 likes." },
-            { fact_id: "metric_ratios", statement: "Likes were 9.7% of views." },
+          verdict: "Sharing was the clearest signal.",
+          post_type: "share_driven",
+          insights: [
+            {
+              fact_id: "post_type",
+              observation: "Shares led interactions.",
+              meaning: "The format may be easy to pass along.",
+            },
+            {
+              fact_id: "retention",
+              observation: "The average watch span was short.",
+              meaning: "An earlier payoff is worth testing.",
+            },
+            {
+              fact_id: "media_analysis",
+              observation: "The reveal comes late.",
+              meaning: "Some viewers may miss the result.",
+            },
           ],
-          caption_hashtags: "No preferred hashtags are set.",
-          audience_fit: "",
-          comments: "The public comment count is 4.",
+          worked: [{ fact_id: "post_type", statement: "Keep the recognizable format." }],
+          improve: [{ fact_id: "retention", statement: "Preview the result earlier." }],
+          next_test: "Test an earlier payoff and compare average watch time.",
+          hashtags_note: "No preferred hashtags are set.",
+          comments_note: "Comment text is unavailable.",
         },
         stands_out: [],
         weaker: [],
@@ -60,10 +75,10 @@ describe("TikTokPostTab", () => {
 
     expect(await screen.findByText("1,234")).toBeInTheDocument();
     expect(screen.getByText("10.3%")).toBeInTheDocument();
-    expect(screen.getByText("The post recorded 1234 views.")).toBeInTheDocument();
-    expect(screen.getByText("Likes were 9.7% of views.")).toBeInTheDocument();
-    expect(screen.getByText("Caption & hashtags")).toBeInTheDocument();
-    expect(screen.queryByText("Audience fit")).not.toBeInTheDocument();
+    expect(screen.getByText("Sharing was the clearest signal.")).toBeInTheDocument();
+    expect(screen.getByText("The format may be easy to pass along.")).toBeInTheDocument();
+    expect(screen.getByText("Key insights")).toBeInTheDocument();
+    expect(screen.queryByText("Content")).not.toBeInTheDocument();
     expect(screen.getByText(/not comment text/i)).toBeInTheDocument();
   });
 
