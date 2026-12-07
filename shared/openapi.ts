@@ -844,6 +844,13 @@ export interface components {
             /** Hashtags */
             hashtags: string;
         };
+        /** CitedStatement */
+        CitedStatement: {
+            /** Fact Id */
+            fact_id: string;
+            /** Statement */
+            statement: string;
+        };
         /** DraftCreate */
         DraftCreate: {
             /**
@@ -911,6 +918,230 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** InstagramAudienceComment */
+        InstagramAudienceComment: {
+            /** Like Count */
+            like_count: number;
+            /** Text */
+            text: string;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+        };
+        /** InstagramAudienceComments */
+        InstagramAudienceComments: {
+            /** Description */
+            description?: string | null;
+            /** Items */
+            items?: components["schemas"]["InstagramAudienceComment"][] | null;
+            /** Message */
+            message?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "feature_off" | "reconnect_needed" | "access_denied" | "too_few" | "error" | "ready" | "consent_required";
+        };
+        /** InstagramComparisonFeedback */
+        InstagramComparisonFeedback: {
+            /** Audience Reaction */
+            audience_reaction: string;
+            /** Improvements */
+            improvements: components["schemas"]["CitedStatement"][];
+            /** Next Test */
+            next_test: string;
+            /** Overview */
+            overview: string;
+            /** Strengths */
+            strengths: components["schemas"]["CitedStatement"][];
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "above_usual" | "below_usual" | "within_usual" | "mixed";
+            /** Weaknesses */
+            weaknesses: components["schemas"]["CitedStatement"][];
+        };
+        /** InstagramInsightSnapshot */
+        InstagramInsightSnapshot: {
+            /** Average Watch Time Ms */
+            average_watch_time_ms?: number | null;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Comments */
+            comments?: number | null;
+            /** Engagement Rate */
+            engagement_rate?: number | null;
+            /** Id */
+            id: string;
+            /** Lateness Seconds */
+            lateness_seconds?: number | null;
+            /** Likes */
+            likes?: number | null;
+            /** Media Id */
+            media_id: string;
+            /** Metric Status */
+            metric_status?: {
+                [key: string]: string;
+            };
+            /** Milestone Hours */
+            milestone_hours?: number | null;
+            /** Raw Metrics */
+            raw_metrics?: {
+                [key: string]: unknown;
+            };
+            /** Reach */
+            reach?: number | null;
+            /** Saves */
+            saves?: number | null;
+            /** Scheduled For */
+            scheduled_for?: string | null;
+            /** Shares */
+            shares?: number | null;
+            /**
+             * Source
+             * @default api
+             */
+            source: string;
+            /** Total Watch Time Ms */
+            total_watch_time_ms?: number | null;
+            /** Views */
+            views?: number | null;
+        };
+        /** InstagramMedia */
+        InstagramMedia: {
+            /** Account Id */
+            account_id: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption: string;
+            /** Id */
+            id: string;
+            /** Instagram Media Id */
+            instagram_media_id: string;
+            /**
+             * Last Synced At
+             * Format: date-time
+             */
+            last_synced_at: string;
+            /** Media Type */
+            media_type: string;
+            /** Media Url */
+            media_url?: string | null;
+            /** Permalink */
+            permalink?: string | null;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Thumbnail Url */
+            thumbnail_url?: string | null;
+        };
+        /** InstagramPostAnalysis */
+        InstagramPostAnalysis: {
+            /** Age Days */
+            age_days: number;
+            audience_comments: components["schemas"]["InstagramAudienceComments"];
+            /** Comparable */
+            comparable: boolean;
+            /** Comparable Count */
+            comparable_count: number;
+            /**
+             * Comparison Basis
+             * @enum {string}
+             */
+            comparison_basis: "lifetime" | "same_age";
+            comparison_feedback: components["schemas"]["InstagramComparisonFeedback"] | null;
+            /**
+             * Comparison Feedback Status
+             * @enum {string}
+             */
+            comparison_feedback_status: "pending" | "ready" | "none";
+            /** Media Format */
+            media_format: string;
+            /** Not Comparable Reason */
+            not_comparable_reason: ("too_early" | "too_few_posts") | null;
+            /** Required Comparable Posts */
+            required_comparable_posts: number;
+            /** Stands Out */
+            stands_out: components["schemas"]["InstagramRangeRow"][];
+            /**
+             * Summary Available At
+             * Format: date-time
+             */
+            summary_available_at: string;
+            summary_sections: components["schemas"]["InstagramSummarySections"] | null;
+            /**
+             * Summary Status
+             * @enum {string}
+             */
+            summary_status: "waiting_24h" | "pending" | "ready" | "none";
+            /** Usual Ranges */
+            usual_ranges: components["schemas"]["InstagramRangeRow"][];
+            /** Weaker */
+            weaker: components["schemas"]["InstagramRangeRow"][];
+        };
+        /** InstagramRangeRow */
+        InstagramRangeRow: {
+            /** Band End */
+            band_end: number;
+            /** Band Start */
+            band_start: number;
+            /** Group Size */
+            group_size: number;
+            /** Marker */
+            marker: number;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "views" | "reach" | "engagement_rate" | "shares" | "saves" | "comments";
+            /** Rank */
+            rank: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "above" | "below" | "inside";
+            /** Usual Max */
+            usual_max: number;
+            /** Usual Min */
+            usual_min: number;
+            /** Value */
+            value: number;
+        };
+        /** InstagramSummarySections */
+        InstagramSummarySections: {
+            /** Audience Fit */
+            audience_fit: string;
+            /** Caption Hashtags */
+            caption_hashtags: string;
+            /** Comments */
+            comments: string;
+            /** Content */
+            content: string;
+            /** Headline */
+            headline: string;
+            /** Performance */
+            performance: components["schemas"]["CitedStatement"][];
+        };
+        /** InstagramTrackedDetail */
+        InstagramTrackedDetail: {
+            analysis: components["schemas"]["InstagramPostAnalysis"];
+            latest: components["schemas"]["InstagramInsightSnapshot"] | null;
+            media: components["schemas"]["InstagramMedia"];
+            /** Snapshots */
+            snapshots: components["schemas"]["InstagramInsightSnapshot"][];
+            tracking: components["schemas"]["PublicTrackedPost"];
         };
         /** MediaAsset */
         MediaAsset: {
@@ -1044,6 +1275,22 @@ export interface components {
             updated_at: string;
             /** User Id */
             user_id: string;
+        };
+        /** PublicTrackedPost */
+        PublicTrackedPost: {
+            /** Id */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Media Id */
+            media_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Stopped At */
+            stopped_at: string | null;
         };
         /** PublishImage */
         PublishImage: {
@@ -2804,7 +3051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["InstagramTrackedDetail"];
                 };
             };
             /** @description Validation Error */
@@ -2870,7 +3117,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["InstagramTrackedDetail"];
                 };
             };
             /** @description Validation Error */

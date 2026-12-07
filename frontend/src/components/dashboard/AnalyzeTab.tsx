@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ApiError,
-  NotComparableReason,
   Session,
   TikTokTrackedPost,
   TrackedPost,
@@ -19,7 +18,14 @@ import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
-import { parseSummary } from "@/lib/summary";
+import type { CitedStatement } from "../../../../shared/api";
+import {
+  comparisonUnavailableMessage,
+  feedbackPollDelay,
+  scheduleFeedbackRefresh,
+  summaryWaitingMessage,
+  verdictLabels,
+} from "@/lib/instagram-report";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const staleMessage = "Couldn't update, showing earlier data";
@@ -27,11 +33,30 @@ const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const cover = (post: TrackedPost) => post.media.thumbnail_url || post.media.media_url;
-const comparisonUnavailableMessage = (reason?: NotComparableReason | null) => {
-  if (reason === "too_early") return "Too early to compare — check back later.";
-  if (reason === "too_few_posts") return "Track more posts in this format to compare.";
-  return "Not enough comparable posts yet.";
-};
+function FeedbackBlock({
+  label,
+  value,
+  highlighted = false,
+}: {
+  label?: string;
+  value: string | CitedStatement[];
+  highlighted?: boolean;
+}) {
+  return (
+    <div className={`rounded-xl p-4 ${highlighted ? "bg-selected" : "bg-subtle"}`}>
+      {label ? <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">{label}</p> : null}
+      {typeof value === "string" ? (
+        <p className={`text-sm text-ink ${label ? "mt-2" : ""}`}>{value}</p>
+      ) : (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
+          {value.map(({ fact_id, statement }) => (
+            <li key={`${fact_id}-${statement}`}>{statement}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function AnalyzeTab({
   session,
@@ -157,6 +182,15 @@ export function AnalyzeTab({
     }
   };
 
+  const analysis = post?.analysis;
+  const summary = analysis?.summary_sections;
+  const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
+  useEffect(() => {
+    const delay = feedbackPollDelay(analysis);
+    if (!selectedId || delay === null || refreshing || deleted) return;
+    return scheduleFeedbackRefresh(delay, () => getTrackedPost(session, selectedId), setPost);
+  }, [analysis, deleted, refreshing, selectedId, session]);
+
   if (!selectedId) {
     return (
       <section className="mx-auto w-full lg:w-4/5">
@@ -227,8 +261,6 @@ export function AnalyzeTab({
     );
   }
 
-  const analysis = post?.analysis;
-  const summarySections = analysis?.summary ? parseSummary(analysis.summary) : null;
   return (
     <section className="mx-auto w-full max-w-[720px]">
       <div className="mb-5 flex items-center justify-between gap-3 md:mb-7">
@@ -287,52 +319,26 @@ export function AnalyzeTab({
             </div>
           </Card>
 
-          {analysis?.summary ? (
+          {analysis &&
+          (summary || analysis.summary_status === "waiting_24h" || analysis.summary_status === "pending") ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              {summarySections ? (
+              {summary ? (
                 <div className="mt-3 space-y-3">
-                  <div className="rounded-xl bg-selected p-4">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Diagnosis</p>
-                    <p className="mt-2 text-sm text-ink">{summarySections.diagnosis}</p>
-                  </div>
-                  <div className="rounded-xl bg-subtle p-4">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Evidence</p>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
-                      {summarySections.evidence.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl bg-subtle p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Hypothesis</p>
-                      <p className="mt-2 text-sm text-ink">{summarySections.hypothesis}</p>
-                    </div>
-                    <div className="rounded-xl bg-subtle p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Experiment</p>
-                      <p className="mt-2 text-sm text-ink">{summarySections.experiment}</p>
-                    </div>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl bg-subtle p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Measure</p>
-                      <p className="mt-2 text-sm text-ink">{summarySections.measure}</p>
-                    </div>
-                    <div className="rounded-xl bg-subtle p-4">
-                      <p className="text-[11px] font-black uppercase tracking-[.06em] text-primary">Do not change</p>
-                      <p className="mt-2 text-sm text-ink">{summarySections.doNotChange}</p>
-                    </div>
-                  </div>
+                  <FeedbackBlock value={summary.headline} highlighted />
+                  <FeedbackBlock label="Content" value={summary.content} />
+                  <FeedbackBlock label="Performance" value={summary.performance} />
+                  <FeedbackBlock label="Caption & hashtags" value={summary.caption_hashtags} />
+                  {summary.audience_fit ? <FeedbackBlock label="Audience fit" value={summary.audience_fit} /> : null}
+                  <FeedbackBlock label="Comments" value={summary.comments} />
                 </div>
               ) : (
-                <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
+                <p className="mt-3 text-[15px] leading-5 text-muted">
+                  {analysis.summary_status === "waiting_24h"
+                    ? summaryWaitingMessage(analysis.summary_available_at)
+                    : "Your summary is being prepared."}
+                </p>
               )}
-            </Card>
-          ) : analysis?.summary_status === "pending" ? (
-            <Card>
-              <h2 className="text-xl font-black">Summary</h2>
-              <p className="mt-3 text-[15px] leading-5 text-muted">Your summary is being prepared.</p>
             </Card>
           ) : null}
 
@@ -343,9 +349,44 @@ export function AnalyzeTab({
             </>
           ) : (
             <Card>
-              <p className="text-sm text-muted">{comparisonUnavailableMessage(analysis?.not_comparable_reason)}</p>
+              <p className="text-sm text-muted">{comparisonUnavailableMessage(analysis)}</p>
             </Card>
           )}
+
+          {analysis?.comparable ? (
+            <Card>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-xl font-black">How this post compares</h2>
+                {comparison ? (
+                  <span className="rounded-full bg-selected px-3 py-1 text-xs font-black text-selected-ink">
+                    {verdictLabels[comparison.verdict]}
+                  </span>
+                ) : null}
+              </div>
+              {comparison ? (
+                <div className="mt-3 space-y-3">
+                  <FeedbackBlock value={comparison.overview} highlighted />
+                  <FeedbackBlock
+                    label="Strengths"
+                    value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
+                  />
+                  <FeedbackBlock
+                    label="Needs work"
+                    value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
+                  />
+                  <FeedbackBlock label="Audience reaction" value={comparison.audience_reaction} />
+                  <FeedbackBlock label="What to improve" value={comparison.improvements} />
+                  <FeedbackBlock label="Next test" value={comparison.next_test} />
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-muted">
+                  {analysis.summary_status === "ready"
+                    ? "Your comparison is being prepared."
+                    : "This comparison will appear after the summary is ready."}
+                </p>
+              )}
+            </Card>
+          ) : null}
 
           {analysis ? (
             <Card>

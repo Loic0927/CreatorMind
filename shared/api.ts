@@ -128,21 +128,11 @@ export type AudienceComments = {
 };
 export type ComparisonBasis = "lifetime" | "same_age";
 export type NotComparableReason = "too_early" | "too_few_posts";
-export type SummaryStatus = "ready" | "pending" | "none";
-export type PostAnalysisView = {
-  comparable: boolean;
-  comparable_count: number;
-  comparison_basis: ComparisonBasis;
-  not_comparable_reason: NotComparableReason | null;
-  summary?: string | null;
-  summary_status?: SummaryStatus;
-  stands_out: RangeRow[];
-  weaker: RangeRow[];
-  usual_ranges: RangeRow[];
-  audience_comments: AudienceComments;
-  age_days: number;
-  media_format: string;
-};
+export type CitedStatement = Schemas["CitedStatement"];
+export type InstagramSummarySections = Schemas["InstagramSummarySections"];
+export type InstagramComparisonFeedback = Schemas["InstagramComparisonFeedback"];
+export type PostAnalysisView = Schemas["InstagramPostAnalysis"];
+export type SummaryStatus = PostAnalysisView["summary_status"];
 export type InstagramMedia = {
   id: string;
   instagram_media_id?: string;

@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
 
@@ -37,6 +38,13 @@ from backend.services.instagram import (
     publish_instagram_reel,
     token_expiry,
 )
+from backend.services.instagram_feedback import (
+    ComparisonFeedbackStatus,
+    InstagramComparisonFeedback,
+    InstagramSummarySections,
+    SummaryStatus,
+    report_feedback,
+)
 from backend.services.instagram_sync import refresh_one_post, usable_token
 from backend.services.publishing import (
     InstagramPublishingAdapter,
@@ -51,7 +59,7 @@ from backend.storage.instagram_repository import (
     InstagramRepositoryError,
     get_instagram_repository,
 )
-from backend.storage.models import InstagramAccount, InstagramMedia
+from backend.storage.models import InstagramAccount, InstagramInsightSnapshot, InstagramMedia
 from backend.storage.oci_object_storage import upload_bytes_with_temporary_read_url
 
 router = APIRouter()
@@ -725,7 +733,68 @@ def tracked_posts(user: AuthenticatedUser = Depends(require_user)):
     return {"items": [_public_tracked_item(item) for item in tracked_payload(current_user(user))]}
 
 
-@router.get("/tracked-posts/{tracked_id}")
+class InstagramRangeRow(BaseModel):
+    metric: Literal["views", "reach", "engagement_rate", "shares", "saves", "comments"]
+    value: int | float
+    usual_min: int | float
+    usual_max: int | float
+    status: Literal["above", "below", "inside"]
+    rank: int
+    group_size: int
+    band_start: float
+    band_end: float
+    marker: float
+
+
+class InstagramAudienceComment(BaseModel):
+    text: str
+    like_count: int
+    timestamp: datetime
+
+
+class InstagramAudienceComments(BaseModel):
+    state: Literal["feature_off", "reconnect_needed", "access_denied", "too_few", "error", "ready", "consent_required"]
+    message: str | None = None
+    description: str | None = None
+    items: list[InstagramAudienceComment] | None = None
+
+
+class InstagramPostAnalysis(BaseModel):
+    comparable: bool
+    comparable_count: int
+    required_comparable_posts: int
+    comparison_basis: Literal["lifetime", "same_age"]
+    not_comparable_reason: Literal["too_early", "too_few_posts"] | None
+    summary_sections: InstagramSummarySections | None
+    summary_status: SummaryStatus
+    summary_available_at: datetime
+    stands_out: list[InstagramRangeRow]
+    weaker: list[InstagramRangeRow]
+    usual_ranges: list[InstagramRangeRow]
+    comparison_feedback: InstagramComparisonFeedback | None
+    comparison_feedback_status: ComparisonFeedbackStatus
+    audience_comments: InstagramAudienceComments
+    age_days: float
+    media_format: str
+
+
+class PublicTrackedPost(BaseModel):
+    id: str
+    media_id: str
+    is_active: bool
+    started_at: datetime
+    stopped_at: datetime | None
+
+
+class InstagramTrackedDetail(BaseModel):
+    tracking: PublicTrackedPost
+    media: InstagramMedia
+    latest: InstagramInsightSnapshot | None
+    snapshots: list[InstagramInsightSnapshot]
+    analysis: InstagramPostAnalysis
+
+
+@router.get("/tracked-posts/{tracked_id}", response_model=InstagramTrackedDetail, response_model_exclude_unset=True)
 def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_user)):
     """Read one tracked post and its generated-text caches without side effects."""
 
@@ -778,27 +847,16 @@ def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_us
             **({"items": audience["items"]} if enabled and permission else {}),
         }
 
-    summary, summary_status, _ = _cached_text_with_status(
-        content,
-        user_id,
-        f"summary:{tracked_id}",
-        pending_when_missing=bool(selected_for_analysis.get("snapshots")),
-    )
-    if not consented:
-        # A revoked account must not receive a stale AI cache even if cache
-        # deletion races a read. Deterministic no-consent templates are safe
-        # to retain and are written with the explicit template provider.
-        summary_cache = content.get_text_cache(user_id, f"summary:{tracked_id}")
-        if summary_cache is not None and getattr(summary_cache, "provider", "template") not in {"template", "none"}:
-            summary = None
-            summary_status = "pending" if selected_for_analysis.get("snapshots") else "none"
+    now = datetime.now(UTC)
     analysis = build_post_analysis(
         selected_for_analysis,
         all_items,
-        summary=summary,
+        summary=None,
         audience_comments=audience,
+        now=now,
     )
-    analysis["summary_status"] = summary_status
+    del analysis["summary"]
+    analysis.update(report_feedback(content, user_id, tracked_id, selected_for_analysis, analysis, consented, now))
     item = {
         **selected_for_analysis,
         "snapshots": list(reversed(selected_for_analysis.get("snapshots") or [])),
@@ -869,7 +927,9 @@ def stop_tracking(tracked_id: str, user: AuthenticatedUser = Depends(require_use
     return {"stopped": True}
 
 
-@router.post("/tracked-posts/{tracked_id}/refresh")
+@router.post(
+    "/tracked-posts/{tracked_id}/refresh", response_model=InstagramTrackedDetail, response_model_exclude_unset=True
+)
 def refresh_tracking(
     tracked_id: str,
     user: AuthenticatedUser = Depends(require_user),

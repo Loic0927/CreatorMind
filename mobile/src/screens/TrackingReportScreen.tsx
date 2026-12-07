@@ -10,9 +10,16 @@ import {
   grantAIProcessingConsent,
   refreshTrackedPost,
 } from "../services/api";
-import { MetricKey, NotComparableReason, RangeRow, TikTokTrackedPost, TrackedPost } from "../types";
+import { MetricKey, RangeRow, TikTokTrackedPost, TrackedPost } from "../types";
 import { colors } from "../theme/colors";
-import { parseSummary, SummarySections } from "../lib/summary";
+import type { CitedStatement } from "../../../shared/api";
+import {
+  comparisonUnavailableMessage,
+  feedbackPollDelay,
+  scheduleFeedbackRefresh,
+  summaryWaitingMessage,
+  verdictLabels,
+} from "../lib/instagram-report";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
 
@@ -27,12 +34,6 @@ const labels: Record<MetricKey, string> = {
 const count = (value?: number | null) => (value == null ? "–" : value.toLocaleString());
 const rate = (value?: number | null) => (value == null ? "–" : `${value.toFixed(1)}%`);
 const display = (key: MetricKey, value?: number | null) => (key === "engagement_rate" ? rate(value) : count(value));
-const comparisonUnavailableMessage = (reason?: NotComparableReason | null) => {
-  if (reason === "too_early") return "Too early to compare — check back later.";
-  if (reason === "too_few_posts") return "Track more posts in this format to compare.";
-  return "Not enough comparable posts yet.";
-};
-
 export function TrackingReportScreen({
   accessToken,
   initial,
@@ -134,6 +135,15 @@ function InstagramTrackingReport({
     setLoading(true);
     onBack?.();
   };
+  const analysis = post?.analysis;
+  const summary = analysis?.summary_sections;
+  const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
+  useEffect(() => {
+    const delay = feedbackPollDelay(analysis);
+    if (!postId || delay === null || refreshing) return;
+    return scheduleFeedbackRefresh(delay, () => getTrackedPost(accessToken, postId), setPost);
+  }, [accessToken, analysis, postId, refreshing]);
+
   if (!post)
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -166,8 +176,6 @@ function InstagramTrackingReport({
         )}
       </ScrollView>
     );
-  const analysis = post.analysis;
-  const summarySections = analysis?.summary ? parseSummary(analysis.summary) : null;
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
@@ -211,17 +219,25 @@ function InstagramTrackingReport({
                 <Headline label="Engagement rate" value={rate(post.latest?.engagement_rate)} />
               </View>
             </View>
-            {analysis?.summary ? (
+            {analysis &&
+            (summary || analysis.summary_status === "waiting_24h" || analysis.summary_status === "pending") ? (
               <Card title="Summary">
-                {summarySections ? (
-                  <Summary section={summarySections} />
+                {summary ? (
+                  <>
+                    <FeedbackBlock value={summary.headline} highlighted />
+                    <FeedbackBlock title="Content" value={summary.content} />
+                    <FeedbackBlock title="Performance" value={summary.performance} />
+                    <FeedbackBlock title="Caption & hashtags" value={summary.caption_hashtags} />
+                    {summary.audience_fit ? <FeedbackBlock title="Audience fit" value={summary.audience_fit} /> : null}
+                    <FeedbackBlock title="Comments" value={summary.comments} />
+                  </>
                 ) : (
-                  <Text style={styles.body}>{analysis.summary}</Text>
+                  <Text style={styles.muted}>
+                    {analysis.summary_status === "waiting_24h"
+                      ? summaryWaitingMessage(analysis.summary_available_at)
+                      : "Your summary is being prepared."}
+                  </Text>
                 )}
-              </Card>
-            ) : analysis?.summary_status === "pending" ? (
-              <Card title="Summary">
-                <Text style={styles.muted}>Your summary is being prepared.</Text>
               </Card>
             ) : null}
             {analysis?.comparable ? (
@@ -243,9 +259,35 @@ function InstagramTrackingReport({
               </>
             ) : (
               <View style={styles.card}>
-                <Text style={styles.muted}>{comparisonUnavailableMessage(analysis?.not_comparable_reason)}</Text>
+                <Text style={styles.muted}>{comparisonUnavailableMessage(analysis)}</Text>
               </View>
             )}
+            {analysis?.comparable ? (
+              <Card title="How this post compares" badge={comparison ? verdictLabels[comparison.verdict] : undefined}>
+                {comparison ? (
+                  <>
+                    <FeedbackBlock value={comparison.overview} highlighted />
+                    <FeedbackBlock
+                      title="Strengths"
+                      value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
+                    />
+                    <FeedbackBlock
+                      title="Needs work"
+                      value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
+                    />
+                    <FeedbackBlock title="Audience reaction" value={comparison.audience_reaction} />
+                    <FeedbackBlock title="What to improve" value={comparison.improvements} />
+                    <FeedbackBlock title="Next test" value={comparison.next_test} />
+                  </>
+                ) : (
+                  <Text style={styles.muted}>
+                    {analysis.summary_status === "ready"
+                      ? "Your comparison is being prepared."
+                      : "This comparison will appear after the summary is ready."}
+                  </Text>
+                )}
+              </Card>
+            ) : null}
             {analysis ? (
               <Card title="Audience comments">
                 <Text style={styles.body}>
@@ -299,46 +341,50 @@ function InstagramTrackingReport({
     </>
   );
 }
-function Summary({ section }: { section: SummarySections }) {
+function FeedbackBlock({
+  title,
+  value,
+  highlighted = false,
+}: {
+  title?: string;
+  value: string | CitedStatement[];
+  highlighted?: boolean;
+}) {
   return (
-    <View style={styles.summary}>
-      <SummaryBlock title="Diagnosis" value={section.diagnosis} diagnosis />
-      {section.evidence.length ? (
-        <View style={styles.summaryBlock}>
-          <Text style={styles.summaryLabel}>Evidence</Text>
-          <View style={styles.evidenceList}>
-            {section.evidence.map((item) => (
-              <View key={item} style={styles.evidenceRow}>
-                <Text style={styles.bullet}>•</Text>
-                <Text style={[styles.body, styles.evidenceText]}>{item}</Text>
-              </View>
-            ))}
-          </View>
+    <View style={[styles.summaryBlock, highlighted && styles.diagnosisBlock]}>
+      {title ? <Text style={styles.summaryLabel}>{title}</Text> : null}
+      {typeof value === "string" ? (
+        <Text style={styles.body}>{value}</Text>
+      ) : (
+        <View style={styles.evidenceList}>
+          {value.map(({ fact_id, statement }) => (
+            <View key={`${fact_id}-${statement}`} style={styles.evidenceRow}>
+              <Text style={styles.bullet}>{"\u2022"}</Text>
+              <Text style={[styles.body, styles.evidenceText]}>{statement}</Text>
+            </View>
+          ))}
         </View>
-      ) : null}
-      <SummaryBlock title="Hypothesis" value={section.hypothesis} />
-      <SummaryBlock title="Experiment" value={section.experiment} />
-      <SummaryBlock title="Measure" value={section.measure} />
-      <SummaryBlock title="Do not change" value={section.doNotChange} />
+      )}
     </View>
   );
 }
-function SummaryBlock({ title, value, diagnosis = false }: { title: string; value: string; diagnosis?: boolean }) {
-  return (
-    <View style={[styles.summaryBlock, diagnosis && styles.diagnosisBlock]}>
-      <Text style={styles.summaryLabel}>{title}</Text>
-      <Text style={styles.body}>{value}</Text>
-    </View>
-  );
-}
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+
+function Card({ title, badge, children }: { title: string; badge?: string; children: React.ReactNode }) {
   return (
     <View style={styles.card}>
-      <Text style={styles.section}>{title}</Text>
+      {badge ? (
+        <View style={styles.sectionHeading}>
+          <Text style={styles.section}>{title}</Text>
+          <Text style={styles.verdictBadge}>{badge}</Text>
+        </View>
+      ) : (
+        <Text style={styles.section}>{title}</Text>
+      )}
       <View style={styles.cardBody}>{children}</View>
     </View>
   );
 }
+
 function Headline({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.headline}>
@@ -441,7 +487,16 @@ const styles = StyleSheet.create({
   section: { fontSize: 20, fontWeight: "900", color: colors.ink },
   cardBody: { gap: 12 },
   body: { color: colors.ink, lineHeight: 21 },
-  summary: { gap: 12 },
+  sectionHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  verdictBadge: {
+    backgroundColor: colors.selected,
+    color: colors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    fontSize: 12,
+    fontWeight: "900",
+  },
   summaryBlock: { borderRadius: 12, backgroundColor: colors.subtle, padding: 14, gap: 8 },
   diagnosisBlock: { backgroundColor: colors.selected },
   summaryLabel: {

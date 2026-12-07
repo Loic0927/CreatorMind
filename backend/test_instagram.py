@@ -642,9 +642,27 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
         )
         for index in range(3)
     ]
+    from backend.services import instagram_feedback
+
     content = _CacheContent(
         {
-            ("user-1", "summary:tracked-one"): SimpleNamespace(text="Stored summary."),
+            ("user-1", "summary:tracked-one"): SimpleNamespace(
+                text=instagram_feedback.InstagramSummarySections(
+                    headline="Stored summary.",
+                    content="Video content could not be analyzed this time.",
+                    performance=[
+                        {"fact_id": "post_metrics", "statement": "Views were recorded."},
+                        {"fact_id": "metric_ratios", "statement": "Likes were recorded."},
+                    ],
+                    caption_hashtags="No preferred hashtags are set.",
+                    audience_fit="",
+                    comments="Comment text is unavailable.",
+                ).model_dump_json(),
+                prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION,
+                provider="template",
+                model_name=instagram_feedback.CONSENTED_TEMPLATE_MODEL,
+                facts_json=[{"id": "snapshot_identity", "evidence": {"snapshot_ids": [item["latest"].id]}}],
+            ),
             ("user-1", "audience:tracked-one"): SimpleNamespace(text="Stored audience summary."),
         }
     )
@@ -663,10 +681,11 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
         raise AssertionError("GET endpoints must not generate AI text or download media")
 
     monkeypatch.setattr(instagram_api, "stored_connection", lambda user_id: account)
+    monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
     monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
     monkeypatch.setattr(instagram_api, "load_tracked_items", load)
     monkeypatch.setattr(instagram_api, "instagram_comment_ingestion_enabled", lambda *args: True)
-    monkeypatch.setattr(feedback, "load_media_input", forbidden)
+    monkeypatch.setattr(instagram_feedback, "load_instagram_media_input", forbidden)
     monkeypatch.setattr(feedback, "refresh_summary_for_user", forbidden)
     monkeypatch.setattr(insight_texts, "audience_description", forbidden)
     monkeypatch.setattr(insight_texts, "next_post_suggestion", forbidden)
@@ -678,7 +697,8 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
     assert len(load_calls) == 1
     assert load_calls[0][1]["active_only"] is False
     assert load_calls[0][1]["include_comments"] is True
-    assert result["analysis"]["summary"] == "Stored summary."
+    assert result["analysis"]["summary_sections"]["headline"] == "Stored summary."
+    assert "summary" not in result["analysis"]
     assert result["analysis"]["summary_status"] == "ready"
     assert result["analysis"]["audience_comments"] == {
         "state": "ready",
@@ -690,7 +710,9 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
     }
 
 
-def test_tracked_detail_distinguishes_pending_and_resolved_empty_summary(monkeypatch):
+def test_tracked_detail_distinguishes_pending_legacy_and_resolved_empty_summary(monkeypatch):
+    from backend.services.instagram_feedback import SUMMARY_PROMPT_VERSION
+
     now = datetime.now(UTC)
     item = _api_item("one", now)
     content = _CacheContent()
@@ -707,9 +729,16 @@ def test_tracked_detail_distinguishes_pending_and_resolved_empty_summary(monkeyp
     user = AuthenticatedUser(id="user-1", email="user@example.test", token_hash="hash")
     assert instagram_api.tracked_detail("tracked-one", user)["analysis"]["summary_status"] == "pending"
 
-    content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(text="")
+    content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(text="Legacy summary.")
     result = instagram_api.tracked_detail("tracked-one", user)
-    assert result["analysis"]["summary"] is None
+    assert result["analysis"]["summary_sections"] is None
+    assert result["analysis"]["summary_status"] == "pending"
+
+    content.caches[("user-1", "summary:tracked-one")] = SimpleNamespace(
+        text="", provider="none", prompt_version=SUMMARY_PROMPT_VERSION
+    )
+    result = instagram_api.tracked_detail("tracked-one", user)
+    assert result["analysis"]["summary_sections"] is None
     assert result["analysis"]["summary_status"] == "none"
 
 

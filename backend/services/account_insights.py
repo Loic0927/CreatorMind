@@ -196,20 +196,15 @@ def _range_positions(current: float, lower: float, upper: float) -> tuple[float,
     return position(lower), position(upper), position(current)
 
 
-def build_post_analysis(
+def comparison_peer_snapshots(
     selected: dict[str, Any],
     items: list[dict[str, Any]],
-    *,
-    summary: str | None,
-    audience_comments: dict[str, Any],
-    now: datetime | None = None,
-) -> dict[str, Any]:
-    current_time = _aware(now or datetime.now(UTC))
+    latest: Any | None,
+    selected_is_mature: bool,
+    current_time: datetime,
+) -> list[Any]:
+    """Select the exact snapshots underlying the comparison chart."""
     media = selected["media"]
-    latest = _latest(selected)
-    current_metrics = _metrics(latest)
-    selected_is_mature = _mature(media, current_time)
-    comparison_basis = "lifetime" if selected_is_mature else "same_age"
     peer_snapshots: list[Any] = []
     selected_age = _aware(latest.captured_at) - _aware(media.published_at) if latest is not None else None
     same_age_tolerance = (
@@ -243,6 +238,25 @@ def build_post_analysis(
         peer_age = _aware(closest.captured_at) - peer_published
         if abs(peer_age - selected_age) <= same_age_tolerance:
             peer_snapshots.append(closest)
+
+    return peer_snapshots
+
+
+def build_post_analysis(
+    selected: dict[str, Any],
+    items: list[dict[str, Any]],
+    *,
+    summary: str | None,
+    audience_comments: dict[str, Any],
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    current_time = _aware(now or datetime.now(UTC))
+    media = selected["media"]
+    latest = _latest(selected)
+    current_metrics = _metrics(latest)
+    selected_is_mature = _mature(media, current_time)
+    comparison_basis = "lifetime" if selected_is_mature else "same_age"
+    peer_snapshots = comparison_peer_snapshots(selected, items, latest, selected_is_mature, current_time)
 
     rows: list[dict[str, Any]] = []
     if len(peer_snapshots) >= MIN_COMPARABLE_POSTS and latest is not None:
@@ -288,6 +302,7 @@ def build_post_analysis(
     return {
         "comparable": comparable,
         "comparable_count": len(peer_snapshots),
+        "required_comparable_posts": MIN_COMPARABLE_POSTS,
         "comparison_basis": comparison_basis,
         "not_comparable_reason": not_comparable_reason,
         "summary": summary,

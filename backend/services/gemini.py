@@ -7,13 +7,19 @@ callers which need auditing information can opt into :class:`GeminiGeneration`.
 """
 
 import copy
+import io
+import json
 import logging
 import os
-from collections.abc import Callable
+import re
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
 LOGGER = logging.getLogger("postbridge.gemini")
+INLINE_REQUEST_LIMIT_BYTES = 20_000_000
 
 
 class GeminiConfigurationError(RuntimeError):
@@ -37,6 +43,10 @@ class GeminiUpstreamError(RuntimeError):
         self.raw_response = raw_response
         self.token_usage = token_usage
         self.finish_reason = finish_reason
+
+
+class GeminiMediaError(GeminiUpstreamError):
+    """The optional media input could not be prepared for generation."""
 
 
 GeminiClientFactory = Callable[..., Any]
@@ -71,6 +81,55 @@ def _media_part_factory(media_bytes: bytes, mime_type: str) -> Any:
         raise GeminiConfigurationError("The Gemini SDK is not installed on the backend.") from exc
 
     return types.Part.from_bytes(data=media_bytes, mime_type=mime_type)
+
+
+def supports_video_clipping(model_name: str) -> bool:
+    try:
+        from google.genai import types
+    except ImportError:
+        return False
+
+    # Video input is supported by these text-generation model families.
+    model = model_name.removeprefix("models/").lower()
+    video_model = re.fullmatch(
+        r"gemini-(?:(?:2\.5|3(?:\.\d+)?|4(?:\.\d+)?)-(?:flash|pro|hydrogen|argon)(?:-[\w-]+)?"
+        r"|(?:flash|flash-lite|pro)-latest)",
+        model,
+    )
+    metadata = getattr(types, "VideoMetadata", None)
+    return bool(
+        video_model
+        and not re.search(r"image|tts|audio|live|embedding|computer-use", model)
+        and "video_metadata" in getattr(types.Part, "model_fields", {})
+        and {"start_offset", "end_offset"} <= getattr(metadata, "model_fields", {}).keys()
+    )
+
+
+@contextmanager
+def _uploaded_media_part(client: Any, data: bytes, mime_type: str, timeout_ms: int | None) -> Iterator[Any]:
+    from google.genai import types
+
+    uploaded = None
+    try:
+        try:
+            uploaded = client.files.upload(file=io.BytesIO(data), config=types.UploadFileConfig(mime_type=mime_type))
+            deadline = time.monotonic() + max(timeout_ms or 0, 45_000) / 1000
+            current = uploaded
+            while current.state == "PROCESSING" and time.monotonic() < deadline:
+                time.sleep(1)
+                current = client.files.get(name=uploaded.name)
+            if current.state != "ACTIVE" or not current.uri:
+                raise GeminiMediaError("Gemini could not process the media file.")
+            part = types.Part.from_uri(file_uri=current.uri, mime_type=current.mime_type or mime_type)
+        except Exception as exc:
+            raise GeminiMediaError("Gemini could not prepare the media file.") from exc
+        yield part
+    finally:
+        if uploaded is not None and uploaded.name:
+            try:
+                client.files.delete(name=uploaded.name)
+            except Exception as exc:
+                LOGGER.warning("gemini_file_cleanup_failed error_type=%s", type(exc).__name__)
 
 
 def _generation_config(
@@ -197,6 +256,8 @@ def generate_gemini_content(
     thinking_level: str | None = None,
     timeout_ms: int | None = None,
     return_usage: bool = False,
+    use_files_for_large_media: bool = False,
+    video_end_offset_seconds: int | None = None,
 ) -> str | GeminiGeneration:
     """Generate content from text and optional inline image or video bytes."""
 
@@ -232,30 +293,44 @@ def generate_gemini_content(
             # arguments.  Preserve that boundary while production clients receive
             # the SDK HTTP timeout above.
             client = factory(resolved_api_key, resolved_model)
-        contents: str | list[Any] = prompt
-        if image_bytes is not None and image_mime_type is not None:
-            part_factory = image_part_factory or _media_part_factory
-            contents = [
-                part_factory(image_bytes, image_mime_type),
-                prompt,
-            ]
-        request: dict[str, Any] = {"model": resolved_model, "contents": contents}
+        request: dict[str, Any] = {"model": resolved_model, "contents": prompt}
         if config is not None:
             request["config"] = config
-        response = client.models.generate_content(**request)
+        if image_bytes is not None and image_mime_type is not None:
+            inline_size = 4 * ((len(image_bytes) + 2) // 3)
+            if use_files_for_large_media:
+                inline_size += len(json.dumps([prompt, generation_options], default=str).encode()) + 1024
+            if use_files_for_large_media and inline_size >= INLINE_REQUEST_LIMIT_BYTES:
+                part_context = _uploaded_media_part(client, image_bytes, image_mime_type, timeout_ms)
+            else:
+                part_context = nullcontext((image_part_factory or _media_part_factory)(image_bytes, image_mime_type))
+            with part_context as part:
+                if video_end_offset_seconds is not None:
+                    from google.genai import types
+
+                    part.video_metadata = types.VideoMetadata(
+                        start_offset="0s", end_offset=f"{video_end_offset_seconds}s"
+                    )
+                request["contents"] = [part, prompt]
+                response = client.models.generate_content(**request)
+        else:
+            response = client.models.generate_content(**request)
         text = response.text
-    except GeminiConfigurationError:
+    except (GeminiConfigurationError, GeminiMediaError):
         raise
     except Exception as exc:
         status_code = _upstream_status_code(exc)
         upstream_message = _safe_upstream_message(exc, resolved_api_key)
         status_label = f" (HTTP {status_code})" if status_code is not None else ""
         message = f"Gemini request failed{status_label}: {upstream_message}"
-        LOGGER.error(
-            "gemini_request_failed status_code=%s message=%s",
-            status_code if status_code is not None else "unknown",
-            upstream_message,
-        )
+        if use_files_for_large_media:
+            LOGGER.error("gemini_request_failed status_code=%s", status_code)
+        else:
+            LOGGER.error(
+                "gemini_request_failed status_code=%s message=%s",
+                status_code if status_code is not None else "unknown",
+                upstream_message,
+            )
         raise GeminiUpstreamError(message, status_code=status_code) from exc
 
     token_usage = _token_usage(response)

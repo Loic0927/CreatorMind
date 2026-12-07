@@ -13,7 +13,7 @@ jest.mock("../services/api", () => ({
 }));
 
 function postWithUnavailableComparison(
-  reason: "too_early" | "too_few_posts",
+  reason: "too_early" | "too_few_posts" | null,
   comparisonBasis: "same_age" | "lifetime",
   analysisOverrides: Partial<NonNullable<TrackedPost["analysis"]>> = {},
 ): TrackedPost {
@@ -29,9 +29,14 @@ function postWithUnavailableComparison(
     analysis: {
       comparable: false,
       comparable_count: 2,
+      required_comparable_posts: 6,
       comparison_basis: comparisonBasis,
       not_comparable_reason: reason,
-      summary: null,
+      summary_sections: null,
+      summary_status: "none",
+      summary_available_at: "2026-11-02T00:00:00Z",
+      comparison_feedback: null,
+      comparison_feedback_status: "none",
       stands_out: [],
       weaker: [],
       usual_ranges: [],
@@ -73,75 +78,137 @@ function tikTokPost(summary: string): TikTokTrackedPost {
 }
 
 describe("TrackingReportScreen", () => {
-  it.each(["Instagram", "TikTok"] as const)("shows two %s posts per row and opens the selected report", async (platform) => {
-    const instagram = Array.from({ length: 3 }, (_, index) => {
-      const post = postWithUnavailableComparison("too_early", "same_age");
-      return { ...post, tracking: { id: `ig-${index}` }, media: { ...post.media, caption: `Post ${index}` } };
-    });
-    const tiktok = Array.from({ length: 3 }, (_, index) => ({
-      ...tikTokPost("Example summary"), id: `tt-${index}`, caption: `Post ${index}`,
-    }));
-    if (platform === "Instagram") {
-      jest.mocked(getTrackedPosts).mockResolvedValueOnce({ items: instagram });
-      jest.mocked(getTrackedPost).mockResolvedValueOnce(instagram[1]);
-    } else {
-      jest.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({ items: tiktok });
-      jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(tiktok[1]);
-    }
-    const view = await render(<TrackingReportScreen accessToken="token" initialPlatform={platform} />);
-    const rows = await view.findAllByTestId("analyze-post-row");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toContainElement(view.getByText("Post 1"));
-    expect(rows[1]).toContainElement(view.getByText("Post 2"));
-    expect(view.getAllByText("Engagement")).toHaveLength(3);
-    expect(view.getAllByText("Likes")).toHaveLength(3);
-    expect(view.getAllByText(platform === "Instagram" ? "Reach" : "Views")).toHaveLength(3);
-    expect(view.getByText("Post 1").props.numberOfLines).toBe(2);
-    await fireEvent.press(view.getByText("Post 1"));
-    expect(await view.findByText("Refresh metrics")).toBeTruthy();
-    expect(platform === "Instagram" ? getTrackedPost : getTikTokTrackedPost).toHaveBeenCalledWith(
-      "token", platform === "Instagram" ? "ig-1" : "tt-1",
-    );
-  });
+  it.each(["Instagram", "TikTok"] as const)(
+    "shows two %s posts per row and opens the selected report",
+    async (platform) => {
+      const instagram = Array.from({ length: 3 }, (_, index) => {
+        const post = postWithUnavailableComparison("too_early", "same_age");
+        return { ...post, tracking: { id: `ig-${index}` }, media: { ...post.media, caption: `Post ${index}` } };
+      });
+      const tiktok = Array.from({ length: 3 }, (_, index) => ({
+        ...tikTokPost("Example summary"),
+        id: `tt-${index}`,
+        caption: `Post ${index}`,
+      }));
+      if (platform === "Instagram") {
+        jest.mocked(getTrackedPosts).mockResolvedValueOnce({ items: instagram });
+        jest.mocked(getTrackedPost).mockResolvedValueOnce(instagram[1]);
+      } else {
+        jest.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({ items: tiktok });
+        jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(tiktok[1]);
+      }
+      const view = await render(<TrackingReportScreen accessToken="token" initialPlatform={platform} />);
+      const rows = await view.findAllByTestId("analyze-post-row");
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toContainElement(view.getByText("Post 1"));
+      expect(rows[1]).toContainElement(view.getByText("Post 2"));
+      expect(view.getAllByText("Engagement")).toHaveLength(3);
+      expect(view.getAllByText("Likes")).toHaveLength(3);
+      expect(view.getAllByText(platform === "Instagram" ? "Reach" : "Views")).toHaveLength(3);
+      expect(view.getByText("Post 1").props.numberOfLines).toBe(2);
+      await fireEvent.press(view.getByText("Post 1"));
+      expect(await view.findByText("Refresh metrics")).toBeTruthy();
+      expect(platform === "Instagram" ? getTrackedPost : getTikTokTrackedPost).toHaveBeenCalledWith(
+        "token",
+        platform === "Instagram" ? "ig-1" : "tt-1",
+      );
+    },
+  );
 
   it.each([
-    ["too_early", "same_age", "Too early to compare — check back later."],
-    ["too_few_posts", "lifetime", "Track more posts in this format to compare."],
-  ] as const)("shows the neutral %s comparison message", async (reason, comparisonBasis, message) => {
-    const post = postWithUnavailableComparison(reason, comparisonBasis);
-    jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+    [
+      "too_early",
+      "same_age",
+      "Carousel",
+      9,
+      "This post is 1 days old, so it's compared with other Carousels at the same age. Comparison needs at least 6 of them with data from that age — 6 of 6 available so far. Check back as more data comes in.",
+    ],
+    [
+      "too_few_posts",
+      "lifetime",
+      "Reel",
+      2,
+      "Comparison unlocks once you have at least 6 other analyzed Reels to compare against. You have 2 so far — track 4 more.",
+    ],
+    [null, "lifetime", "Image", 0, "Comparison needs at least 6 other analyzed posts in the same format."],
+  ] as const)(
+    "explains unavailable comparisons (%s)",
+    async (reason, comparisonBasis, media_format, comparable_count, message) => {
+      const post = postWithUnavailableComparison(reason, comparisonBasis, { media_format, comparable_count });
+      jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+      const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+      expect(await view.findByText(message)).toBeTruthy();
+      expect(view.queryByText("How this post compares")).toBeNull();
+    },
+  );
 
-    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
-
-    await waitFor(() => expect(view.getByText(message)).toBeTruthy());
-  });
-
-  it("shows a parsed summary in six labelled sections", async () => {
-    const post = postWithUnavailableComparison("too_few_posts", "lifetime", {
-      summary:
-        "Diagnosis: Views are strong. Evidence: Comments are below the usual range. Hypothesis: A clear opening may attract viewers. Experiment: Keep the opening and ask one question. Measure: Compare comments on the next post. Do not change: Keep the topic stable.",
+  it("shows the summary availability in local time and waits for comparisons", async () => {
+    const availableAt = "2026-11-02T00:00:00Z";
+    const localTime = new Date(availableAt).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const post = postWithUnavailableComparison(null, "same_age", {
+      comparable: true,
+      summary_status: "waiting_24h",
+      summary_available_at: availableAt,
     });
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
-
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
-
-    await waitFor(() => expect(view.getByText("Diagnosis")).toBeTruthy());
-    expect(view.getByText("Evidence")).toBeTruthy();
-    expect(view.getByText("Hypothesis")).toBeTruthy();
-    expect(view.getByText("Experiment")).toBeTruthy();
-    expect(view.getByText("Measure")).toBeTruthy();
-    expect(view.getByText("Do not change")).toBeTruthy();
+    expect(
+      await view.findByText(`Your summary will be ready 24 hours after this post was published (around ${localTime}).`),
+    ).toBeTruthy();
+    expect(await view.findByText("This comparison will appear after the summary is ready.")).toBeTruthy();
   });
 
-  it("falls back to the original text when the summary cannot be parsed", async () => {
-    const summary = "This is a legacy summary without labelled sections.";
-    const post = postWithUnavailableComparison("too_few_posts", "lifetime", { summary });
+  it("shows structured summary and comparison cards with a verdict", async () => {
+    const post = postWithUnavailableComparison(null, "lifetime", {
+      comparable: true,
+      comparable_count: 6,
+      summary_status: "ready",
+      summary_sections: {
+        headline: "The post was still accumulating attention.",
+        content: "The video shows a tutorial.",
+        performance: [{ fact_id: "metric_ratios", statement: "Likes were 10% of reach." }],
+        caption_hashtags: "No preferred hashtags are set.",
+        audience_fit: "The topic fits the account's audience.",
+        comments: "Comment text is unavailable.",
+      },
+      comparison_feedback_status: "ready",
+      comparison_feedback: {
+        verdict: "mixed",
+        overview: "Views were above the usual range and saves were below it.",
+        strengths: [{ fact_id: "comparison_rows", statement: "Views were above the usual range." }],
+        weaknesses: [{ fact_id: "comparison_rows", statement: "Saves were below the usual range." }],
+        audience_reaction: "Viewer reactions could not be read.",
+        improvements: [{ fact_id: "comparison_rows", statement: "Add a recap of the main steps." }],
+        next_test: "Compare saves after adding a recap.",
+      },
+    });
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
-
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
-
-    await waitFor(() => expect(view.getByText(summary)).toBeTruthy());
-    expect(view.queryByText("Diagnosis")).toBeNull();
+    expect(await view.findByText("Mixed")).toBeTruthy();
+    for (const label of [
+      "Summary",
+      "Content",
+      "Performance",
+      "Caption & hashtags",
+      "Audience fit",
+      "Comments",
+      "How this post compares",
+      "Strengths",
+      "Needs work",
+      "Audience reaction",
+      "What to improve",
+      "Next test",
+      "Audience comments",
+      "Likes were 10% of reach.",
+      "Saves were below the usual range.",
+    ]) {
+      expect(view.getByText(label)).toBeTruthy();
+    }
   });
 
   it("keeps the pending summary message unchanged", async () => {

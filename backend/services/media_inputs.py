@@ -2,31 +2,41 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import struct
+from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-MediaInput = tuple[bytes, str]
+LOGGER = logging.getLogger("postbridge.feedback")
+VIDEO_LIMIT_SECONDS = 60
+VIDEO_TYPES = {"VIDEO", "REELS"}
+IMAGE_TYPES = {"IMAGE", "CAROUSEL_ALBUM"}
 
 
-def load_media_input(media: Any) -> MediaInput | None:
-    """Download one bounded Meta media asset for a multimodal model call.
+@dataclass(frozen=True)
+class InstagramMediaInput:
+    data: bytes | None = None
+    mime_type: str | None = None
+    end_offset_seconds: int | None = None
+    reason: str | None = None
 
-    Video posts use the source media URL. Other posts use the thumbnail first,
-    with the media URL as a fallback. URLs are restricted to HTTPS Instagram or
-    Meta CDN hosts and the bytes are never persisted by this helper.
-    """
 
+def _download_media(media: Any) -> InstagramMediaInput:
     media_type = str(getattr(media, "media_type", "") or "").upper()
+    if media_type not in VIDEO_TYPES | IMAGE_TYPES:
+        return InstagramMediaInput(reason="unsupported_type")
+    is_video = media_type in VIDEO_TYPES
     url = (
         getattr(media, "media_url", None)
-        if media_type in {"VIDEO", "REELS"}
+        if is_video
         else getattr(media, "thumbnail_url", None) or getattr(media, "media_url", None)
     )
     if not url:
-        return None
+        return InstagramMediaInput(reason="download_failed")
 
     parsed = urlparse(str(url))
     hostname = (parsed.hostname or "").lower()
@@ -34,29 +44,90 @@ def load_media_input(media: Any) -> MediaInput | None:
         (".instagram.com", ".cdninstagram.com", ".fbcdn.net")
     )
     if parsed.scheme != "https" or not allowed_host:
-        return None
+        return InstagramMediaInput(reason="download_failed")
 
-    maximum = int(os.getenv("POSTBRIDGE_FEEDBACK_MEDIA_BYTES", str(10 * 1024 * 1024)))
+    maximum = int(os.getenv("POSTBRIDGE_FEEDBACK_MEDIA_BYTES", str(30 * 1024 * 1024)))
     timeout = max(1, int(os.getenv("POSTBRIDGE_FEEDBACK_MEDIA_TIMEOUT_SECONDS", "8")))
     request = Request(str(url), headers={"User-Agent": "PostBridge/1.0"})
     try:
         with urlopen(request, timeout=timeout) as response:
             content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].lower()
-            allowed_types = {
-                "image/jpeg",
-                "image/png",
-                "image/webp",
-                "video/mp4",
-                "video/webm",
-                "video/quicktime",
-            }
+            allowed_types = (
+                {"video/mp4", "video/webm", "video/quicktime"}
+                if is_video
+                else {"image/jpeg", "image/png", "image/webp"}
+            )
             if content_type not in allowed_types:
-                return None
+                return InstagramMediaInput(reason="unsupported_type")
             length = response.headers.get("Content-Length")
             if length and int(length) > maximum:
-                return None
+                return InstagramMediaInput(reason="too_large")
             content = response.read(maximum + 1)
     except (HTTPError, URLError, OSError, ValueError):
-        return None
+        return InstagramMediaInput(reason="download_failed")
 
-    return (content, content_type) if content and len(content) <= maximum else None
+    if len(content) > maximum:
+        return InstagramMediaInput(reason="too_large")
+    if not content:
+        return InstagramMediaInput(reason="download_failed")
+    return InstagramMediaInput(data=content, mime_type=content_type)
+
+
+def _box(data: bytes, start: int, end: int, name: bytes) -> tuple[int, int] | None:
+    while start + 8 <= end:
+        size, kind = struct.unpack_from(">I4s", data, start)
+        header = 8
+        if size == 1:
+            header = 16
+            if start + header > end:
+                return None
+            size = struct.unpack_from(">Q", data, start + 8)[0]
+        elif size == 0:
+            size = end - start
+        if size < header or start + size > end:
+            return None
+        if kind == name:
+            return start + header, start + size
+        start += size
+    return None
+
+
+def mp4_duration_seconds(data: bytes) -> float | None:
+    """Read the movie duration from an ISO BMFF movie header."""
+    movie = _box(data, 0, len(data), b"moov")
+    header = _box(data, *movie, b"mvhd") if movie else None
+    if not header:
+        return None
+    start, end = header
+    if start + 20 <= end and data[start] == 0:
+        scale, duration = struct.unpack_from(">II", data, start + 12)
+        unknown = 0xFFFFFFFF
+    elif start + 32 <= end and data[start] == 1:
+        scale, duration = struct.unpack_from(">IQ", data, start + 20)
+        unknown = 0xFFFFFFFFFFFFFFFF
+    else:
+        return None
+    return duration / scale if scale and 0 < duration < unknown else None
+
+
+def unavailable_media(tracked_post_id: str, reason: str) -> InstagramMediaInput:
+    LOGGER.info("instagram_feedback_media_unavailable tracked_post_id=%s reason=%s", tracked_post_id, reason)
+    return InstagramMediaInput(reason=reason)
+
+
+def load_instagram_media_input(
+    media: Any, tracked_post_id: str, *, supports_clipping: bool, consented: bool
+) -> InstagramMediaInput:
+    if not consented:
+        return unavailable_media(tracked_post_id, "no_consent")
+    result = _download_media(media)
+    if result.reason:
+        return unavailable_media(tracked_post_id, result.reason)
+    # IG Media has no duration field. Inspect the downloaded MP4/QuickTime container.
+    if result.data and result.mime_type in {"video/mp4", "video/quicktime"}:
+        duration = mp4_duration_seconds(result.data)
+        if duration is not None and duration > VIDEO_LIMIT_SECONDS:
+            if not supports_clipping:
+                return unavailable_media(tracked_post_id, "too_long")
+            return InstagramMediaInput(result.data, result.mime_type, VIDEO_LIMIT_SECONDS)
+    return result

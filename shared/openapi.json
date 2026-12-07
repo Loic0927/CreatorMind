@@ -271,6 +271,27 @@
         "title": "CaptionResponse",
         "type": "object"
       },
+      "CitedStatement": {
+        "additionalProperties": false,
+        "properties": {
+          "fact_id": {
+            "minLength": 1,
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "statement": {
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact_id",
+          "statement"
+        ],
+        "title": "CitedStatement",
+        "type": "object"
+      },
       "DraftCreate": {
         "properties": {
           "caption": {
@@ -500,6 +521,720 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InstagramAudienceComment": {
+        "properties": {
+          "like_count": {
+            "title": "Like Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "like_count",
+          "timestamp"
+        ],
+        "title": "InstagramAudienceComment",
+        "type": "object"
+      },
+      "InstagramAudienceComments": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/InstagramAudienceComment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "state": {
+            "enum": [
+              "feature_off",
+              "reconnect_needed",
+              "access_denied",
+              "too_few",
+              "error",
+              "ready",
+              "consent_required"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "InstagramAudienceComments",
+        "type": "object"
+      },
+      "InstagramComparisonFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "audience_reaction": {
+            "minLength": 1,
+            "title": "Audience Reaction",
+            "type": "string"
+          },
+          "improvements": {
+            "items": {
+              "$ref": "#/components/schemas/CitedStatement"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Improvements",
+            "type": "array"
+          },
+          "next_test": {
+            "minLength": 1,
+            "title": "Next Test",
+            "type": "string"
+          },
+          "overview": {
+            "minLength": 1,
+            "title": "Overview",
+            "type": "string"
+          },
+          "strengths": {
+            "items": {
+              "$ref": "#/components/schemas/CitedStatement"
+            },
+            "maxItems": 3,
+            "title": "Strengths",
+            "type": "array"
+          },
+          "verdict": {
+            "enum": [
+              "above_usual",
+              "below_usual",
+              "within_usual",
+              "mixed"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "weaknesses": {
+            "items": {
+              "$ref": "#/components/schemas/CitedStatement"
+            },
+            "maxItems": 3,
+            "title": "Weaknesses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "overview",
+          "strengths",
+          "weaknesses",
+          "audience_reaction",
+          "improvements",
+          "next_test",
+          "verdict"
+        ],
+        "title": "InstagramComparisonFeedback",
+        "type": "object"
+      },
+      "InstagramInsightSnapshot": {
+        "properties": {
+          "average_watch_time_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Watch Time Ms"
+          },
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "engagement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engagement Rate"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lateness_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lateness Seconds"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "metric_status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Metric Status",
+            "type": "object"
+          },
+          "milestone_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milestone Hours"
+          },
+          "raw_metrics": {
+            "additionalProperties": true,
+            "title": "Raw Metrics",
+            "type": "object"
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reach"
+          },
+          "saves": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saves"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "source": {
+            "default": "api",
+            "title": "Source",
+            "type": "string"
+          },
+          "total_watch_time_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Watch Time Ms"
+          },
+          "views": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Views"
+          }
+        },
+        "required": [
+          "id",
+          "media_id",
+          "captured_at"
+        ],
+        "title": "InstagramInsightSnapshot",
+        "type": "object"
+      },
+      "InstagramMedia": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "caption": {
+            "default": "",
+            "title": "Caption",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instagram_media_id": {
+            "title": "Instagram Media Id",
+            "type": "string"
+          },
+          "last_synced_at": {
+            "format": "date-time",
+            "title": "Last Synced At",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
+          },
+          "permalink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "instagram_media_id",
+          "media_type",
+          "published_at",
+          "last_synced_at"
+        ],
+        "title": "InstagramMedia",
+        "type": "object"
+      },
+      "InstagramPostAnalysis": {
+        "properties": {
+          "age_days": {
+            "title": "Age Days",
+            "type": "number"
+          },
+          "audience_comments": {
+            "$ref": "#/components/schemas/InstagramAudienceComments"
+          },
+          "comparable": {
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "comparable_count": {
+            "title": "Comparable Count",
+            "type": "integer"
+          },
+          "comparison_basis": {
+            "enum": [
+              "lifetime",
+              "same_age"
+            ],
+            "title": "Comparison Basis",
+            "type": "string"
+          },
+          "comparison_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramComparisonFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparison_feedback_status": {
+            "enum": [
+              "pending",
+              "ready",
+              "none"
+            ],
+            "title": "Comparison Feedback Status",
+            "type": "string"
+          },
+          "media_format": {
+            "title": "Media Format",
+            "type": "string"
+          },
+          "not_comparable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_early",
+                  "too_few_posts"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Comparable Reason"
+          },
+          "required_comparable_posts": {
+            "title": "Required Comparable Posts",
+            "type": "integer"
+          },
+          "stands_out": {
+            "items": {
+              "$ref": "#/components/schemas/InstagramRangeRow"
+            },
+            "title": "Stands Out",
+            "type": "array"
+          },
+          "summary_available_at": {
+            "format": "date-time",
+            "title": "Summary Available At",
+            "type": "string"
+          },
+          "summary_sections": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramSummarySections"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_status": {
+            "enum": [
+              "waiting_24h",
+              "pending",
+              "ready",
+              "none"
+            ],
+            "title": "Summary Status",
+            "type": "string"
+          },
+          "usual_ranges": {
+            "items": {
+              "$ref": "#/components/schemas/InstagramRangeRow"
+            },
+            "title": "Usual Ranges",
+            "type": "array"
+          },
+          "weaker": {
+            "items": {
+              "$ref": "#/components/schemas/InstagramRangeRow"
+            },
+            "title": "Weaker",
+            "type": "array"
+          }
+        },
+        "required": [
+          "comparable",
+          "comparable_count",
+          "required_comparable_posts",
+          "comparison_basis",
+          "not_comparable_reason",
+          "summary_sections",
+          "summary_status",
+          "summary_available_at",
+          "stands_out",
+          "weaker",
+          "usual_ranges",
+          "comparison_feedback",
+          "comparison_feedback_status",
+          "audience_comments",
+          "age_days",
+          "media_format"
+        ],
+        "title": "InstagramPostAnalysis",
+        "type": "object"
+      },
+      "InstagramRangeRow": {
+        "properties": {
+          "band_end": {
+            "title": "Band End",
+            "type": "number"
+          },
+          "band_start": {
+            "title": "Band Start",
+            "type": "number"
+          },
+          "group_size": {
+            "title": "Group Size",
+            "type": "integer"
+          },
+          "marker": {
+            "title": "Marker",
+            "type": "number"
+          },
+          "metric": {
+            "enum": [
+              "views",
+              "reach",
+              "engagement_rate",
+              "shares",
+              "saves",
+              "comments"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "above",
+              "below",
+              "inside"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "usual_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Usual Max"
+          },
+          "usual_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Usual Min"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "value",
+          "usual_min",
+          "usual_max",
+          "status",
+          "rank",
+          "group_size",
+          "band_start",
+          "band_end",
+          "marker"
+        ],
+        "title": "InstagramRangeRow",
+        "type": "object"
+      },
+      "InstagramSummarySections": {
+        "additionalProperties": false,
+        "properties": {
+          "audience_fit": {
+            "title": "Audience Fit",
+            "type": "string"
+          },
+          "caption_hashtags": {
+            "minLength": 1,
+            "title": "Caption Hashtags",
+            "type": "string"
+          },
+          "comments": {
+            "minLength": 1,
+            "title": "Comments",
+            "type": "string"
+          },
+          "content": {
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "headline": {
+            "minLength": 1,
+            "title": "Headline",
+            "type": "string"
+          },
+          "performance": {
+            "items": {
+              "$ref": "#/components/schemas/CitedStatement"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "title": "Performance",
+            "type": "array"
+          }
+        },
+        "required": [
+          "headline",
+          "content",
+          "performance",
+          "caption_hashtags",
+          "audience_fit",
+          "comments"
+        ],
+        "title": "InstagramSummarySections",
+        "type": "object"
+      },
+      "InstagramTrackedDetail": {
+        "properties": {
+          "analysis": {
+            "$ref": "#/components/schemas/InstagramPostAnalysis"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramInsightSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "media": {
+            "$ref": "#/components/schemas/InstagramMedia"
+          },
+          "snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/InstagramInsightSnapshot"
+            },
+            "title": "Snapshots",
+            "type": "array"
+          },
+          "tracking": {
+            "$ref": "#/components/schemas/PublicTrackedPost"
+          }
+        },
+        "required": [
+          "tracking",
+          "media",
+          "latest",
+          "snapshots",
+          "analysis"
+        ],
+        "title": "InstagramTrackedDetail",
         "type": "object"
       },
       "MediaAsset": {
@@ -812,6 +1547,48 @@
           "updated_at"
         ],
         "title": "PostPublication",
+        "type": "object"
+      },
+      "PublicTrackedPost": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "stopped_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped At"
+          }
+        },
+        "required": [
+          "id",
+          "media_id",
+          "is_active",
+          "started_at",
+          "stopped_at"
+        ],
+        "title": "PublicTrackedPost",
         "type": "object"
       },
       "PublishImage": {
@@ -3711,7 +4488,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/InstagramTrackedDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -3764,7 +4543,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/InstagramTrackedDetail"
+                }
               }
             },
             "description": "Successful Response"

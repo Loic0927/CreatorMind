@@ -17,16 +17,13 @@ from uuid import uuid4
 
 from sqlalchemy import delete
 
-from backend.auth import get_account_context, has_ai_processing_consent
-from backend.services.account_context import context_reference_for_content
+from backend.auth import has_ai_processing_consent
 from backend.services.gemini import (
     GeminiConfigurationError,
     GeminiGeneration,
     GeminiUpstreamError,
     generate_gemini_content,
 )
-from backend.services.media_inputs import load_media_input
-from backend.services.tracked_items import load_tracked_items
 from backend.storage.content_repository import get_content_repository
 from backend.storage.database import session_factory
 from backend.storage.models import InsightTextCache
@@ -178,17 +175,15 @@ def _fact(fact_id: str, fact_type: str, evidence: dict[str, Any], value: str, qu
     return {"id": fact_id, "type": fact_type, "evidence": evidence, "value": value, "qualifies": qualifies}
 
 
-def build_feedback_facts(
-    selected: dict[str, Any], items: list[dict[str, Any]], analysis: dict[str, Any], now: datetime | None = None
-) -> list[dict[str, Any]]:
-    """Pure fact extraction; missing evidence always produces a non-qualifying fact."""
-    current = _aware(now or datetime.now(UTC))
-    media = selected["media"]
+def ordered_snapshots(selected: dict[str, Any]) -> list[Any]:
     snapshots = sorted(selected.get("snapshots") or [], key=lambda row: _aware(row.captured_at))
     if selected.get("latest") is not None and all(row.id != selected["latest"].id for row in snapshots):
         snapshots.append(selected["latest"])
         snapshots.sort(key=lambda row: _aware(row.captured_at))
+    return snapshots
 
+
+def post_growth_facts(media: Any, snapshots: list[Any]) -> list[dict[str, Any]]:
     facts: list[dict[str, Any]] = []
     spaced = None
     if snapshots:
@@ -268,6 +263,23 @@ def build_feedback_facts(
         )
     )
 
+    return facts
+
+
+def build_feedback_facts(
+    selected: dict[str, Any],
+    items: list[dict[str, Any]],
+    analysis: dict[str, Any],
+    now: datetime | None = None,
+    *,
+    include_likes: bool = False,
+) -> list[dict[str, Any]]:
+    """Pure fact extraction; missing evidence always produces a non-qualifying fact."""
+    current = _aware(now or datetime.now(UTC))
+    media = selected["media"]
+    snapshots = ordered_snapshots(selected)
+    facts = post_growth_facts(media, snapshots)
+
     peers = []
     for item in items:
         if item.get("tracking") is None or item["tracking"].id == selected["tracking"].id or item.get("media") is None:
@@ -282,10 +294,12 @@ def build_feedback_facts(
     latest = snapshots[-1] if snapshots else None
 
     # Keep each interaction signal separate. A combined interaction rate hides
-    # useful splits such as high views with low comments. All four facts are
+    # useful splits such as high views with low comments. All configured signals are
     # emitted even when a metric is unavailable, so the model can distinguish
     # unknown from an ordinary result and cannot fill a gap from guesswork.
-    signal_names = ("views", "saves", "shares", "comments")
+    signal_names = (
+        ("views", "saves", "shares", "comments", "likes") if include_likes else ("views", "saves", "shares", "comments")
+    )
     interaction_facts: dict[str, dict[str, Any]] = {}
     for signal in signal_names:
         current_value = _rate(latest, (signal,)) if latest else None
@@ -811,6 +825,9 @@ def _log(
     latency_ms: int | None,
     raw: str | None,
     token_usage: dict[str, Any] | None = None,
+    *,
+    generator: str = "summary",
+    prompt_version: str = PROMPT_VERSION,
 ) -> None:
     if not get_content_repository().persistent:
         return
@@ -819,11 +836,11 @@ def _log(
         session.add(
             AIGenerationLogRecord(
                 id=str(uuid4()),
-                generator="summary",
+                generator=generator,
                 tracked_post_id=tracked_post_id,
                 provider=provider,
                 model=model,
-                prompt_version=PROMPT_VERSION,
+                prompt_version=prompt_version,
                 input_hash=input_hash,
                 status=status,
                 latency_ms=latency_ms,
@@ -1093,39 +1110,7 @@ def refresh_summary_for_user(
     *,
     retry_template_fallback: bool = False,
 ) -> None:
-    """Generate caches only from explicit login-sync/manual-refresh call sites."""
-    from backend.services.account_insights import build_post_analysis
-    from backend.storage.instagram_repository import get_instagram_repository
+    """Refresh Instagram feedback after a write-side collection event."""
+    from backend.services.instagram_feedback import refresh_instagram_feedback
 
-    content = get_content_repository()
-    account = get_instagram_repository().get_connection(user_id)
-    if not account:
-        return
-    items, _ = load_tracked_items(
-        user_id,
-        account=account,
-        active_only=False,
-        include_comments=False,
-        repository=content,
-    )
-    raw_account_context = get_account_context(user_id)
-    for selected in items:
-        if selected.get("media") is None or (tracked_post_id and selected["tracking"].id != tracked_post_id):
-            continue
-        analysis = build_post_analysis(
-            selected, items, summary=None, audience_comments={"state": "feature_off", "message": ""}
-        )
-        facts = build_feedback_facts(selected, items, analysis)
-        media = selected["media"]
-        caption = str(getattr(media, "caption", "") or "")
-        account_reference = context_reference_for_content(raw_account_context, caption, mode="analysis")
-        generate_summary(
-            user_id,
-            selected["tracking"].id,
-            facts,
-            media_identity=_stable_media_identity(media),
-            media_loader=lambda media=media: load_media_input(media),
-            post_caption=caption,
-            creator_context=account_reference.text if account_reference.used else "",
-            retry_template_fallback=retry_template_fallback,
-        )
+    refresh_instagram_feedback(user_id, tracked_post_id, retry_template_fallback=retry_template_fallback)
