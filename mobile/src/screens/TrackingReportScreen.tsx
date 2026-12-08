@@ -12,13 +12,8 @@ import {
 } from "../services/api";
 import { MetricKey, RangeRow, TikTokTrackedPost, TrackedPost } from "../types";
 import { colors } from "../theme/colors";
-import { FeedbackBlock, PostSummarySections } from "../components/PostSummarySections";
-import {
-  comparisonUnavailableMessage,
-  summaryWaitingMessage,
-  useAnalysisReport,
-  verdictLabels,
-} from "../lib/instagram-report";
+import { PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
+import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "../lib/instagram-report";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
 
@@ -256,32 +251,16 @@ function InstagramTrackingReport({
               </View>
             ) : null}
             {analysis?.comparable ? (
-              <Card title="How this post compares" badge={comparison ? verdictLabels[comparison.verdict] : undefined}>
-                {comparison ? (
-                  <>
-                    <FeedbackBlock value={comparison.overview} highlighted />
-                    <FeedbackBlock
-                      title="Strengths"
-                      value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
-                    />
-                    <FeedbackBlock
-                      title="Needs work"
-                      value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
-                    />
-                    <FeedbackBlock title="Audience reaction" value={comparison.audience_reaction} />
-                    <FeedbackBlock title="What to improve" value={comparison.improvements} />
-                    <FeedbackBlock title="Next test" value={comparison.next_test} />
-                  </>
-                ) : (
-                  <Text style={styles.muted}>
-                    {analysis.summary_status !== "ready"
-                      ? "This comparison will appear after the summary is ready."
-                      : analysis.comparison_feedback_status === "pending"
-                        ? "Your comparison is being prepared."
-                        : "There isn’t enough shared metric data to show a comparison yet."}
-                  </Text>
-                )}
-              </Card>
+              <PostComparisonFeedback
+                comparison={comparison}
+                message={
+                  analysis.summary_status !== "ready"
+                    ? "This comparison will appear after the summary is ready."
+                    : analysis.comparison_feedback_status === "pending"
+                      ? "Your comparison is being prepared."
+                      : "There isn’t enough shared metric data to show a comparison yet."
+                }
+              />
             ) : null}
             {analysis ? (
               <Card title="Audience comments">
@@ -336,17 +315,10 @@ function InstagramTrackingReport({
     </>
   );
 }
-function Card({ title, badge, children }: { title: string; badge?: string; children: React.ReactNode }) {
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <View style={styles.card}>
-      {badge ? (
-        <View style={styles.sectionHeading}>
-          <Text style={styles.section}>{title}</Text>
-          <Text style={styles.verdictBadge}>{badge}</Text>
-        </View>
-      ) : (
-        <Text style={styles.section}>{title}</Text>
-      )}
+      <Text style={styles.section}>{title}</Text>
       <View style={styles.cardBody}>{children}</View>
     </View>
   );
@@ -454,16 +426,6 @@ const styles = StyleSheet.create({
   section: { fontSize: 20, fontWeight: "900", color: colors.ink },
   cardBody: { gap: 12 },
   body: { color: colors.ink, lineHeight: 21 },
-  sectionHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
-  verdictBadge: {
-    backgroundColor: colors.selected,
-    color: colors.primary,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    fontSize: 12,
-    fontWeight: "900",
-  },
   findings: { gap: 14 },
   finding: { flex: 1 },
   eyebrow: { fontSize: 11, letterSpacing: 0.7, fontWeight: "900" },

@@ -1,7 +1,42 @@
 import { StyleSheet, Text, View } from "react-native";
-import type { CitedStatement, InstagramSummarySections } from "../../../shared/api";
-import { truncateQuotedAnchors } from "../lib/instagram-report";
+import type { CitedStatement, InstagramComparisonFeedback, InstagramSummarySections } from "../../../shared/api";
+import { truncateQuotedAnchors, verdictLabels } from "../lib/instagram-report";
 import { colors } from "../theme/colors";
+
+export function PostComparisonFeedback({
+  comparison,
+  message,
+}: {
+  comparison?: InstagramComparisonFeedback | null;
+  message?: string;
+}) {
+  return (
+    <View style={styles.comparisonCard}>
+      <View style={styles.comparisonHeading}>
+        <Text style={styles.comparisonTitle}>How this post compares</Text>
+        {comparison ? <Text style={styles.comparisonBadge}>{verdictLabels[comparison.verdict]}</Text> : null}
+      </View>
+      {comparison ? (
+        <>
+          <FeedbackBlock value={comparison.overview} highlighted />
+          <FeedbackBlock
+            title="Strengths"
+            value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
+          />
+          <FeedbackBlock
+            title="Needs work"
+            value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
+          />
+          <FeedbackBlock title="Audience reaction" value={comparison.audience_reaction} />
+          <FeedbackBlock title="What to improve" value={comparison.improvements} />
+          <FeedbackBlock title="Next test" value={comparison.next_test} />
+        </>
+      ) : (
+        <Text style={styles.muted}>{message}</Text>
+      )}
+    </View>
+  );
+}
 
 export function FeedbackBlock({
   title,
@@ -74,6 +109,26 @@ export function PostSummarySections({ summary }: { summary: InstagramSummarySect
 }
 
 const styles = StyleSheet.create({
+  comparisonCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+    padding: 16,
+    gap: 12,
+  },
+  comparisonHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  comparisonTitle: { color: colors.ink, fontSize: 20, fontWeight: "900" },
+  comparisonBadge: {
+    backgroundColor: colors.selected,
+    color: colors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  muted: { color: colors.muted, fontSize: 12 },
   verdictRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start" },
   verdict: { flexGrow: 1, flexBasis: 180, fontWeight: "700" },
   chip: {

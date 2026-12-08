@@ -1339,6 +1339,12 @@ export interface components {
             comparable: boolean;
             /** Comparable Count */
             comparable_count: number;
+            comparison_feedback: components["schemas"]["InstagramComparisonFeedback"] | null;
+            /**
+             * Comparison Feedback Status
+             * @enum {string}
+             */
+            comparison_feedback_status: "pending" | "ready" | "none";
             /**
              * Media Format
              * @constant

@@ -1737,6 +1737,25 @@
             "title": "Comparable Count",
             "type": "integer"
           },
+          "comparison_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramComparisonFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparison_feedback_status": {
+            "enum": [
+              "pending",
+              "ready",
+              "none"
+            ],
+            "title": "Comparison Feedback Status",
+            "type": "string"
+          },
           "media_format": {
             "const": "Video",
             "title": "Media Format",
@@ -1785,6 +1804,8 @@
           "summary",
           "summary_sections",
           "summary_status",
+          "comparison_feedback",
+          "comparison_feedback_status",
           "stands_out",
           "weaker",
           "usual_ranges",

@@ -1,8 +1,48 @@
-import type { CitedStatement, InstagramSummarySections } from "../../../../shared/api";
-import { truncateQuotedAnchors } from "@/lib/instagram-report";
+import type { CitedStatement, InstagramComparisonFeedback, InstagramSummarySections } from "../../../../shared/api";
+import { truncateQuotedAnchors, verdictLabels } from "@/lib/instagram-report";
+import { Card } from "@/components/dashboard/ui";
 
 const blockClass = "rounded-xl p-4";
 const labelClass = "text-[11px] font-black uppercase tracking-[.06em] text-primary";
+
+export function PostComparisonFeedback({
+  comparison,
+  message,
+}: {
+  comparison?: InstagramComparisonFeedback | null;
+  message?: string;
+}) {
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-xl font-black">How this post compares</h2>
+        {comparison ? (
+          <span className="rounded-full bg-selected px-3 py-1 text-xs font-black text-selected-ink">
+            {verdictLabels[comparison.verdict]}
+          </span>
+        ) : null}
+      </div>
+      {comparison ? (
+        <div className="mt-3 space-y-3">
+          <FeedbackBlock value={comparison.overview} highlighted />
+          <FeedbackBlock
+            label="Strengths"
+            value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
+          />
+          <FeedbackBlock
+            label="Needs work"
+            value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
+          />
+          <FeedbackBlock label="Audience reaction" value={comparison.audience_reaction} />
+          <FeedbackBlock label="What to improve" value={comparison.improvements} />
+          <FeedbackBlock label="Next test" value={comparison.next_test} />
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">{message}</p>
+      )}
+    </Card>
+  );
+}
 
 export function FeedbackBlock({
   label,

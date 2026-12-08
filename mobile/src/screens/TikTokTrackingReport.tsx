@@ -4,7 +4,7 @@ import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
-import { FeedbackBlock, PostSummarySections } from "../components/PostSummarySections";
+import { FeedbackBlock, PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
 import { useAnalysisReport } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
@@ -44,7 +44,7 @@ export function TikTokTrackingReport({
   const load = useCallback((id: string) => getTikTokTrackedPost(accessToken, id), [accessToken]);
   const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(accessToken, id), [accessToken]);
   const report = useAnalysisReport(postId, load, refreshPost);
-  const { post, cooldown } = report;
+  const { post, pending, cooldown } = report;
   const reason = report.error?.reason;
 
   useEffect(() => {
@@ -127,8 +127,11 @@ export function TikTokTrackingReport({
             <Text style={styles.link}>Retry</Text>
           </Pressable>
         </Card>
-      ) : !post ? (
-        <LoadingAnimation label="Analyzing your post" />
+      ) : null}
+      {!post ? (
+        report.error ? null : (
+          <LoadingAnimation label="Analyzing your post" />
+        )
       ) : (
         <>
           <View style={styles.card}>
@@ -145,7 +148,7 @@ export function TikTokTrackingReport({
                 <Text style={styles.muted}>
                   {shortDate(post.published_at)} · Video · {analysis?.age_days ?? 0} days
                 </Text>
-                <Pressable disabled={cooldown} onPress={report.refresh} style={styles.textButton}>
+                <Pressable disabled={cooldown || pending} onPress={report.refresh} style={styles.textButton}>
                   <Text style={styles.link}>{cooldown ? "Refreshed" : "Refresh metrics"}</Text>
                 </Pressable>
               </View>
@@ -184,6 +187,11 @@ export function TikTokTrackingReport({
               <Text style={styles.muted}>Track at least two other TikTok posts to compare their usual ranges.</Text>
             </Card>
           )}
+          {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
+            <PostComparisonFeedback comparison={analysis.comparison_feedback} />
+          ) : pending && analysis?.comparison_feedback_status === "pending" ? (
+            <PostComparisonFeedback message="Your comparison is being prepared." />
+          ) : null}
           <Card title="Audience comments">
             <Text style={styles.body}>
               {analysis?.audience_comments.message ??

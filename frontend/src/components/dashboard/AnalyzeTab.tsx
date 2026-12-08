@@ -18,13 +18,8 @@ import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
-import { FeedbackBlock, PostSummarySections } from "@/components/dashboard/PostSummarySections";
-import {
-  comparisonUnavailableMessage,
-  summaryWaitingMessage,
-  useAnalysisReport,
-  verdictLabels,
-} from "@/lib/instagram-report";
+import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
+import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong";
@@ -301,40 +296,16 @@ export function AnalyzeTab({
           ) : null}
 
           {analysis?.comparable ? (
-            <Card>
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-xl font-black">How this post compares</h2>
-                {comparison ? (
-                  <span className="rounded-full bg-selected px-3 py-1 text-xs font-black text-selected-ink">
-                    {verdictLabels[comparison.verdict]}
-                  </span>
-                ) : null}
-              </div>
-              {comparison ? (
-                <div className="mt-3 space-y-3">
-                  <FeedbackBlock value={comparison.overview} highlighted />
-                  <FeedbackBlock
-                    label="Strengths"
-                    value={comparison.strengths.length ? comparison.strengths : "No strengths identified."}
-                  />
-                  <FeedbackBlock
-                    label="Needs work"
-                    value={comparison.weaknesses.length ? comparison.weaknesses : "No weaknesses identified."}
-                  />
-                  <FeedbackBlock label="Audience reaction" value={comparison.audience_reaction} />
-                  <FeedbackBlock label="What to improve" value={comparison.improvements} />
-                  <FeedbackBlock label="Next test" value={comparison.next_test} />
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-muted">
-                  {analysis.summary_status !== "ready"
-                    ? "This comparison will appear after the summary is ready."
-                    : analysis.comparison_feedback_status === "pending"
-                      ? "Your comparison is being prepared."
-                      : "There isn’t enough shared metric data to show a comparison yet."}
-                </p>
-              )}
-            </Card>
+            <PostComparisonFeedback
+              comparison={comparison}
+              message={
+                analysis.summary_status !== "ready"
+                  ? "This comparison will appear after the summary is ready."
+                  : analysis.comparison_feedback_status === "pending"
+                    ? "Your comparison is being prepared."
+                    : "There isn’t enough shared metric data to show a comparison yet."
+              }
+            />
           ) : null}
 
           {analysis ? (

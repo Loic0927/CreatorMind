@@ -49,12 +49,14 @@ export function useAnalysisReport<T extends AnalyzedPost>(
   type Attempt = { selection: typeof selection; request: Request | undefined };
   type Result = Attempt &
     (
-      { status: "loading" } | { status: "ready"; post: T; cooldownUntil: number } | { status: "error"; reason: unknown }
+      | { status: "loading"; post?: T }
+      | { status: "ready"; post: T; cooldownUntil: number }
+      | { status: "error"; reason: unknown; post?: T }
     );
   const [request, setRequest] = useState<Request>();
   const [result, setResult] = useState<Result>();
   const [expiredCooldown, setExpiredCooldown] = useState(0);
-  const comparisonRefresh = useRef<(Attempt & { response: Promise<T> }) | null>(null);
+  const feedbackRefresh = useRef<(Attempt & { response: Promise<T> }) | null>(null);
   const activeRequest = request?.selection === selection ? request : undefined;
   const current = result?.selection === selection && result.request === activeRequest ? result : undefined;
   const cooldownUntil = current?.status === "ready" ? current.cooldownUntil : 0;
@@ -71,6 +73,7 @@ export function useAnalysisReport<T extends AnalyzedPost>(
     if (!id) return;
     const scope = { selection, request: activeRequest };
     let cooldownUntil = 0;
+    let partialPost: T | undefined;
     return scheduleFeedbackRefresh({
       request: async () => {
         if (!activeRequest?.refresh) return load(id);
@@ -79,27 +82,37 @@ export function useAnalysisReport<T extends AnalyzedPost>(
         return post;
       },
       poll: () => load(id),
-      refreshPendingComparison: activeRequest?.refresh
+      refreshPendingFeedback: activeRequest?.refresh
         ? undefined
         : () => {
-            const previous = comparisonRefresh.current;
+            const previous = feedbackRefresh.current;
             if (previous?.selection === selection && previous.request === activeRequest) return previous.response;
             const response = refreshPost(id);
-            comparisonRefresh.current = { ...scope, response };
+            feedbackRefresh.current = { ...scope, response };
             return response;
           },
-      onPending: () => setResult({ ...scope, status: "loading" }),
+      onPending: (post) => {
+        if (
+          "video_id" in post &&
+          post.analysis?.summary_status === "ready" &&
+          post.analysis.comparison_feedback_status === "pending"
+        ) {
+          partialPost = post;
+        }
+        setResult({ ...scope, status: "loading", post: partialPost });
+      },
       onReady: (post) =>
         setResult({ ...scope, status: "ready", post, cooldownUntil: cooldownUntil > Date.now() ? cooldownUntil : 0 }),
       onError: (reason) => {
-        setResult({ ...scope, status: "error", reason });
+        setResult({ ...scope, status: "error", reason, post: partialPost });
         onFailure?.(reason);
       },
     });
   }, [activeRequest, onFailure, selection]);
 
   return {
-    post: current?.status === "ready" ? current.post : null,
+    post: current?.post ?? null,
+    pending: current?.status === "loading",
     error: current?.status === "error" ? current : null,
     cooldown,
     refresh: () => {
@@ -119,15 +132,15 @@ const analysisTimeout = 5 * 60_000;
 function scheduleFeedbackRefresh<T extends AnalyzedPost>({
   request,
   poll,
-  refreshPendingComparison,
+  refreshPendingFeedback,
   onPending,
   onReady,
   onError,
 }: {
   request: () => Promise<T>;
   poll: () => Promise<T>;
-  refreshPendingComparison?: () => Promise<T>;
-  onPending: () => void;
+  refreshPendingFeedback?: () => Promise<T>;
+  onPending: (post: T) => void;
   onReady: (post: T) => void;
   onError: (reason: unknown) => void;
 }) {
@@ -151,31 +164,23 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
     deadline = setTimeout(() => fail(new Error("Analysis timed out after 5 minutes.")), analysisTimeout);
   }
 
-  function check(load: () => Promise<T>, refreshComparison?: () => Promise<T>) {
+  function check(load: () => Promise<T>, refreshFeedback?: () => Promise<T>) {
     void Promise.resolve()
       .then(() => (active ? load() : undefined))
       .then((post) => {
-        const analysis = post?.analysis;
-        if (
-          active &&
-          refreshComparison &&
-          analysis?.summary_status === "ready" &&
-          "comparison_feedback_status" in analysis &&
-          analysis.comparison_feedback_status === "pending"
-        ) {
-          return refreshComparison();
-        }
-        return post;
-      })
-      .then((post) => {
         if (!active || !post) return;
         const analysis = post.analysis;
-        if (
-          !analysis ||
-          analysis.summary_status === "pending" ||
-          ("comparison_feedback_status" in analysis && analysis.comparison_feedback_status === "pending")
-        ) {
-          onPending();
+        const summaryPending = analysis?.summary_status === "pending";
+        const comparisonPending = analysis?.comparison_feedback_status === "pending";
+        if (!analysis || summaryPending || comparisonPending) {
+          onPending(post);
+          if (
+            refreshFeedback &&
+            ((analysis?.summary_status === "ready" && comparisonPending) || ("video_id" in post && summaryPending))
+          ) {
+            check(refreshFeedback);
+            return;
+          }
           nextPoll = setTimeout(() => check(poll), pollInterval);
           return;
         }
@@ -194,7 +199,7 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
   }
 
   startDeadline();
-  check(request, refreshPendingComparison);
+  check(request, refreshPendingFeedback);
   return stop;
 }
 

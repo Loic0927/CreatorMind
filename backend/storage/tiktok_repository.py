@@ -285,7 +285,11 @@ class TikTokRepository:
                         delete(InsightTextCacheRecord).where(
                             InsightTextCacheRecord.user_id == user_id,
                             InsightTextCacheRecord.cache_key.in_(
-                                (f"tiktok_summary:{tracked_id}", f"tiktok_media_analysis:{tracked_id}")
+                                (
+                                    f"tiktok_summary:{tracked_id}",
+                                    f"tiktok_media_analysis:{tracked_id}",
+                                    f"tiktok_comparison_feedback:{tracked_id}",
+                                )
                             ),
                         )
                     )

@@ -192,6 +192,7 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
     assert len(analysis["usual_ranges"]) == 5
     summary = analysis["summary_sections"]
     assert analysis["summary_status"] == "ready"
+    assert analysis["comparison_feedback_status"] == "pending"
     assert summary["post_type"] == "like_driven"
     assert all("usual range" not in item["observation"] for item in summary["insights"])
 
@@ -199,10 +200,11 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
 @pytest.mark.parametrize("response", ["valid", "missing_section", "unsupported_number", "provider_error"])
 def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeypatch, tiktok_environment, response):
     auth.set_ai_processing_consent("user-1", True)
-    post = tiktok_environment.track_post(
-        "user-1",
-        {"id": "coin", "title": "Coin #Tutorial", "view_count": 87, "like_count": 41, "comment_count": 10},
-    )
+    video = {"id": "coin", "title": "Coin #Tutorial", "view_count": 87, "like_count": 41, "comment_count": 10}
+    post = tiktok_environment.track_post("user-1", video)
+    tiktok_environment.upsert_connection(_connection(), encrypted_access_token="test", encrypted_refresh_token="test")
+    monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
+    monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", lambda *_: [video])
     calls = []
 
     def gemini(prompt, **kwargs):
@@ -228,18 +230,83 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     monkeypatch.setattr(instagram_feedback, "generate_gemini_content", gemini)
     user = SimpleNamespace(id="user-1")
     tasks = BackgroundTasks()
-    result = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)["analysis"]
+    result = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert not calls
     assert result["summary_status"] == "pending"
+    assert result["comparison_feedback_status"] == "none"
     assert 1 <= len(result["summary_sections"]["insights"]) <= 3
+    assert content_repository.get_content_repository().get_text_cache("user-1", f"tiktok_summary:{post['id']}") is None
 
+    tiktok_api.refresh_tracked_post(post["id"], user=user, background_tasks=tasks)
     asyncio.run(tasks())
     assert len(calls) == (2 if response in {"missing_section", "unsupported_number"} else 1)
-    cached = tiktok_api.tracked_post(post["id"], user=user, background_tasks=BackgroundTasks())["analysis"]
+    cached = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert cached["summary_status"] == "ready"
     expected = "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["verdict"]
     assert cached["summary_sections"]["verdict"] == expected
     assert cached["audience_comments"]["state"] == "unavailable"
+
+
+@pytest.mark.parametrize("response", ["valid", "unsupported_number", "no_consent"])
+def test_tiktok_refresh_caches_comparison_from_summary_and_ranges(monkeypatch, tiktok_environment, response):
+    user = SimpleNamespace(id="user-1")
+    auth.set_ai_processing_consent(user.id, response != "no_consent")
+    video = {"id": "selected", "view_count": 300, "like_count": 4, "comment_count": 5}
+    post = tiktok_environment.track_post(user.id, video)
+    for number in (1, 2):
+        tiktok_environment.track_post(
+            user.id, {"id": f"peer-{number}", "view_count": 100 * number, "like_count": 10 * number}
+        )
+    tiktok_environment.upsert_connection(_connection(), encrypted_access_token="test", encrypted_refresh_token="test")
+    monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
+    monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", lambda *_: [video])
+    calls = []
+
+    def generate(prompt, **kwargs):
+        assert response != "no_consent"
+        facts = json.loads(prompt.removeprefix("FACTS_JSON="))
+        if not (chart := instagram_feedback._find(facts, "comparison_rows")):
+            return json.dumps(instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"}))
+        calls.append(chart)
+        assert kwargs["system_instruction"].startswith(instagram_feedback.COMPARISON_INSTRUCTIONS)
+        assert chart["evidence"]["comparison_basis"] == "lifetime"
+        assert instagram_feedback._get(facts, "summary_sections")["evidence"]["context"]["insights"]
+        payload = instagram_feedback.comparison_template(facts).model_dump()
+        payload["overview"] = (
+            "The post reached 9000 views." if response == "unsupported_number" else "Views and likes moved differently."
+        )
+        payload["audience_reaction"] = "Viewers liked the joke."
+        return json.dumps(payload)
+
+    monkeypatch.setattr(instagram_feedback, "generate_gemini_content", generate)
+    cache_key = f"tiktok_comparison_feedback:{post['id']}"
+    content = content_repository.get_content_repository()
+    before = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
+    assert before["comparison_feedback_status"] == ("pending" if response == "no_consent" else "none")
+    assert before["comparison_feedback"] is None
+    assert content.get_text_cache(user.id, cache_key) is None
+
+    tasks = BackgroundTasks()
+    tiktok_api.refresh_tracked_post(post["id"], user=user, background_tasks=tasks)
+    asyncio.run(tasks())
+    cached = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
+    assert cached["summary_status"] == "ready"
+    assert cached["comparison_feedback_status"] == "ready"
+    feedback = cached["comparison_feedback"]
+    assert feedback["verdict"] == "mixed"
+    assert feedback["strengths"] and feedback["weaknesses"] and feedback["improvements"]
+    assert tiktok_feedback.COMMENT_MESSAGE in feedback["audience_reaction"]
+    assert "joke" not in feedback["audience_reaction"]
+    assert "9000" not in feedback["overview"]
+    entry = content.get_text_cache(user.id, cache_key)
+    assert entry.prompt_version == instagram_feedback.COMPARISON_PROMPT_VERSION
+    assert entry.provider == ("gemini" if response == "valid" else "template")
+    assert len(calls) == {"valid": 1, "unsupported_number": 2, "no_consent": 0}[response]
+    assert instagram_feedback._get(entry.facts_json, "comparison_rows")["evidence"] == (
+        instagram_feedback._comparison_rows({"comparison_basis": "lifetime", **cached})
+    )
+    assert tiktok_environment.delete_tracked_post(user.id, post["id"])
+    assert content.get_text_cache(user.id, cache_key) is None
 
 
 @pytest.mark.parametrize("scenario", ["cover", "expired", "download_failed", "no_consent"])
@@ -269,7 +336,7 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
 
     def query(token, ids):
         queries.append((token, ids))
-        return [video | {"cover_image_url": f"{cover}?signature=fresh"}]
+        return [video if len(queries) == 1 else video | {"cover_image_url": f"{cover}?signature=fresh"}]
 
     def generate(prompt, **kwargs):
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
@@ -302,23 +369,24 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
 
     tasks = BackgroundTasks()
     user = SimpleNamespace(id="user-1")
-    detail = tiktok_api.tracked_post(post["id"], user=user, background_tasks=tasks)
+    detail = tiktok_api.tracked_post(post["id"], user=user)
     assert detail["duration_seconds"] == 20
     assert not (downloads or requests or queries)
+    tiktok_api.refresh_tracked_post(post["id"], user=user, background_tasks=tasks)
     asyncio.run(tasks())
     entry = content_repository.get_content_repository().get_text_cache("user-1", f"tiktok_media_analysis:{post['id']}")
     if scenario == "no_consent":
-        assert not (downloads or requests or queries)
+        assert not (downloads or requests)
         assert entry is None
         assert detail["analysis"]["summary_status"] == "ready"
         return
     if scenario == "cover":
         assert downloads == [video["cover_image_url"]]
-        assert not queries
+        assert queries == [("test-token", ["star"])]
     else:
         assert downloads == [video["cover_image_url"], f"{cover}?signature=fresh"]
-        assert queries == [("test-token", ["star"])]
-    analysis = tiktok_api.tracked_post(post["id"], user=user, background_tasks=BackgroundTasks())["analysis"]
+        assert queries == [("test-token", ["star"])] * 2
+    analysis = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert analysis["summary_status"] == "ready"
     media_fact = entry.facts_json[0]
     if scenario == "download_failed":
@@ -332,7 +400,7 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
             for item in analysis["summary_sections"]["insights"]
         )
     tiktok_environment.refresh_tracked_post("user-1", post["id"], video | {"cover_image_url": f"{cover}?signature=new"})
-    tiktok_feedback.refresh_tiktok_summary("user-1", post["id"])
+    tiktok_feedback.refresh_tiktok_feedback("user-1", post["id"])
     assert len(downloads) == (1 if scenario == "cover" else 2)
 
 

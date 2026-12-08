@@ -6,7 +6,7 @@ import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { Card, PageTitle } from "@/components/dashboard/ui";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
-import { PostSummarySections } from "@/components/dashboard/PostSummarySections";
+import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import { useAnalysisReport } from "@/lib/instagram-report";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
@@ -30,7 +30,7 @@ export function TikTokPostTab({
 }) {
   const load = useCallback((id: string) => getTikTokTrackedPost(session, id), [session]);
   const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(session, id), [session]);
-  const { post, error, cooldown, refresh, retry } = useAnalysisReport(trackedId, load, refreshPost);
+  const { post, error, pending, cooldown, refresh, retry } = useAnalysisReport(trackedId, load, refreshPost);
   const analysis = post?.analysis;
 
   return (
@@ -57,8 +57,11 @@ export function TikTokPostTab({
             Retry
           </button>
         </Card>
-      ) : !post ? (
-        <LoadingState label="Analyzing your post" inline />
+      ) : null}
+      {!post ? (
+        error ? null : (
+          <LoadingState label="Analyzing your post" inline />
+        )
       ) : (
         <div className="space-y-4">
           <Card>
@@ -81,7 +84,7 @@ export function TikTokPostTab({
                 <button
                   type="button"
                   onClick={refresh}
-                  disabled={cooldown}
+                  disabled={cooldown || pending}
                   className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 pb-0 text-[13px] font-semibold text-primary disabled:opacity-50"
                 >
                   {cooldown ? "Refreshed" : "Refresh metrics"}
@@ -114,6 +117,11 @@ export function TikTokPostTab({
               <p className="text-sm text-muted">Track at least two other TikTok posts to compare their usual ranges.</p>
             </Card>
           )}
+          {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
+            <PostComparisonFeedback comparison={analysis.comparison_feedback} />
+          ) : pending && analysis?.comparison_feedback_status === "pending" ? (
+            <PostComparisonFeedback message="Your comparison is being prepared." />
+          ) : null}
           <Card>
             <h2 className="text-xl font-black">Audience comments</h2>
             <p className="mt-4 text-sm leading-5 text-muted">

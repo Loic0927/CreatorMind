@@ -1,4 +1,4 @@
-"""Summarize saved TikTok Display API metrics independently of chart comparisons."""
+"""Build and cache feedback for saved TikTok Display API metrics."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -10,13 +10,19 @@ from backend.services.feedback import _aware, _fact, _hash
 from backend.services.instagram_feedback import (
     MEDIA_ANALYSIS_PROMPT_VERSION,
     METRICS,
+    ComparisonFeedbackStatus,
+    InstagramComparisonFeedback,
+    InstagramComparisonSections,
     InstagramSummarySections,
     _cached_media_fact,
+    _comparison_rows,
     _generate_sections,
     _percentage,
     _unavailable_media_fact,
     analyze_cached_media,
+    cached_tiktok_comparison,
     cached_tiktok_summary,
+    comparison_verdict,
     diagnostic_facts,
     post_context_facts,
     summary_template,
@@ -27,8 +33,54 @@ from backend.storage.tiktok_repository import get_tiktok_repository
 
 COMMENT_MESSAGE = "TikTok Display API provides the public comment count, but not comment text."
 LOGGER = logging.getLogger("postbridge.feedback")
-_SUMMARY_LOCK = Lock()
-_SUMMARIES_RUNNING: set[tuple[str, str]] = set()
+_FEEDBACK_LOCK = Lock()
+_FEEDBACK_RUNNING: set[tuple[str, str]] = set()
+
+
+_TIKTOK_ANALYSIS_METRICS = ("views", "likes", "engagement_rate", "shares", "comments")
+
+
+def tiktok_usual_ranges(selected: dict, peers: list[dict]) -> list[dict]:
+    ranges = []
+    for metric in _TIKTOK_ANALYSIS_METRICS:
+        value = selected.get(metric)
+        peer_values = [float(item[metric]) for item in peers if item.get(metric) is not None]
+        if value is None or len(peer_values) < 2:
+            continue
+        low, high = min(peer_values), max(peer_values)
+        numeric = float(value)
+        status = "above" if numeric > high else "below" if numeric < low else "inside"
+        all_values = [numeric, *peer_values]
+        ranked = sorted(all_values, reverse=True)
+        total_min, total_max = min(all_values), max(all_values)
+        marker = 50.0 if total_min == total_max else (numeric - total_min) / (total_max - total_min) * 100
+        band_start = 50.0 if total_min == total_max else (low - total_min) / (total_max - total_min) * 100
+        band_end = 50.0 if total_min == total_max else (high - total_min) / (total_max - total_min) * 100
+        ranges.append(
+            {
+                "metric": metric,
+                "value": numeric,
+                "usual_min": low,
+                "usual_max": high,
+                "status": status,
+                "rank": ranked.index(numeric) + 1,
+                "group_size": len(all_values),
+                "band_start": max(0.0, min(100.0, band_start)),
+                "band_end": max(0.0, min(100.0, band_end)),
+                "marker": max(0.0, min(100.0, marker)),
+            }
+        )
+    return ranges
+
+
+def _comments_fact(count: int | None) -> dict:
+    return _fact(
+        "comments",
+        "comments",
+        {"available": False, "count": count, "availability_message": COMMENT_MESSAGE},
+        "",
+        count is not None,
+    )
 
 
 def _history_facts(post: dict, items: list[dict]) -> list[dict]:
@@ -67,26 +119,51 @@ def _summary_facts(post: dict, context: str, items: list[dict], media: dict | No
         *diagnostic_facts(metrics, tiktok=True, duration_seconds=post.get("duration_seconds")),
         *post_context_facts(post.get("caption") or "", context),
         media or _unavailable_media_fact("cover_pending"),
-        _fact(
-            "comments",
-            "comments",
-            {"available": False, "count": metrics["comments"], "availability_message": COMMENT_MESSAGE},
-            "",
-            metrics["comments"] is not None,
-        ),
+        _comments_fact(metrics["comments"]),
     ]
 
 
-def tiktok_summary(user_id: str, post: dict, items: list[dict]) -> tuple[InstagramSummarySections, bool]:
-    consented = has_ai_processing_consent(user_id)
+def _saved_summary(
+    user_id: str, post: dict, items: list[dict], context: str, consented: bool
+) -> tuple[InstagramSummarySections, bool]:
     media = _unavailable_media_fact("no_consent")
     if consented:
         entry = get_content_repository().get_text_cache(user_id, f"tiktok_media_analysis:{post['id']}")
         media = _cached_media_fact(entry, _cover_hash(post.get("thumbnail_url")))
-    facts = _summary_facts(post, get_account_context(user_id), items, media)
+    facts = _summary_facts(post, context, items, media)
     if consented and (cached := cached_tiktok_summary(user_id, post["id"], facts)):
         return cached, False
     return summary_template(facts), consented
+
+
+def _comparison_facts(post: dict, ranges: list[dict], summary: InstagramSummarySections, context: str) -> list[dict]:
+    chart = _comparison_rows({"comparison_basis": "lifetime", "usual_ranges": ranges})
+    return [
+        _fact("comparison_rows", "comparison_rows", chart, "", True),
+        _fact("verdict", "verdict", {}, comparison_verdict(chart["rows"]), True),
+        _fact("summary_sections", "summary_sections", {"context": summary.model_dump()}, "", False),
+        _comments_fact(post.get("comments")),
+        *(fact for fact in post_context_facts(post.get("caption") or "", context) if fact["id"] == "hashtags"),
+    ]
+
+
+def tiktok_report_feedback(user_id: str, post: dict, items: list[dict], ranges: list[dict]) -> dict:
+    consented = has_ai_processing_consent(user_id)
+    context = get_account_context(user_id)
+    summary, pending = _saved_summary(user_id, post, items, context, consented)
+    comparison: InstagramComparisonFeedback | None = None
+    comparison_status: ComparisonFeedbackStatus = "none"
+    if not pending and ranges:
+        facts = _comparison_facts(post, ranges, summary, context)
+        comparison = cached_tiktok_comparison(user_id, post["id"], facts, consented)
+        comparison_status = "ready" if comparison else "pending"
+    return {
+        "summary": " ".join([summary.verdict, *(item.observation for item in summary.insights)]),
+        "summary_sections": summary.model_dump(),
+        "summary_status": "pending" if pending else "ready",
+        "comparison_feedback": comparison.model_dump() if comparison else None,
+        "comparison_feedback_status": comparison_status,
+    }
 
 
 def _refresh_cover(user_id: str, post: dict) -> dict:
@@ -107,15 +184,14 @@ def _refresh_cover(user_id: str, post: dict) -> dict:
     return post
 
 
-def refresh_tiktok_summary(user_id: str, tracked_id: str, *, retry_template_fallback: bool = False) -> None:
+def refresh_tiktok_feedback(user_id: str, tracked_id: str, *, retry_template_fallback: bool = False) -> None:
     key = (user_id, tracked_id)
-    with _SUMMARY_LOCK:
-        if key in _SUMMARIES_RUNNING:
+    with _FEEDBACK_LOCK:
+        if key in _FEEDBACK_RUNNING:
             return
-        _SUMMARIES_RUNNING.add(key)
+        _FEEDBACK_RUNNING.add(key)
     try:
-        if not has_ai_processing_consent(user_id):
-            return
+        consented = has_ai_processing_consent(user_id)
         items = get_tiktok_repository().tracked_posts(user_id)
         post = next((item for item in items if item["id"] == tracked_id), None)
         if not post:
@@ -134,27 +210,42 @@ def refresh_tiktok_summary(user_id: str, tracked_id: str, *, retry_template_fall
                 url = refreshed_url
             return source, _cover_hash(url)
 
-        media = analyze_cached_media(
-            user_id,
-            tracked_id,
-            _cover_hash(post.get("thumbnail_url")),
-            load_cover,
-            consented=True,
-            tiktok=True,
-        )
-        if media is None:
-            return
-        _generate_sections(
-            user_id,
-            tracked_id,
-            _summary_facts(post, get_account_context(user_id), items, media),
-            InstagramSummarySections,
-            consented=True,
-            retry_template_fallback=retry_template_fallback,
-            tiktok=True,
-        )
+        context = get_account_context(user_id)
+        if consented:
+            media = analyze_cached_media(
+                user_id,
+                tracked_id,
+                _cover_hash(post.get("thumbnail_url")),
+                load_cover,
+                consented=True,
+                tiktok=True,
+            )
+            if media is None:
+                return
+            summary = _generate_sections(
+                user_id,
+                tracked_id,
+                _summary_facts(post, context, items, media),
+                InstagramSummarySections,
+                consented=True,
+                retry_template_fallback=retry_template_fallback,
+                tiktok=True,
+            )
+        else:
+            summary, _ = _saved_summary(user_id, post, items, context, consented)
+        ranges = tiktok_usual_ranges(post, [item for item in items if item["id"] != tracked_id])
+        if summary is not None and ranges:
+            _generate_sections(
+                user_id,
+                tracked_id,
+                _comparison_facts(post, ranges, summary, context),
+                InstagramComparisonSections,
+                consented=consented,
+                retry_template_fallback=retry_template_fallback,
+                tiktok=True,
+            )
     except Exception as exc:
-        LOGGER.warning("tiktok_summary_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__)
+        LOGGER.warning("tiktok_feedback_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__)
     finally:
-        with _SUMMARY_LOCK:
-            _SUMMARIES_RUNNING.discard(key)
+        with _FEEDBACK_LOCK:
+            _FEEDBACK_RUNNING.discard(key)

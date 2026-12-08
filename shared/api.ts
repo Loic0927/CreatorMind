@@ -68,6 +68,8 @@ export type TikTokPostAnalysis = {
   summary: string;
   summary_sections?: InstagramSummarySections;
   summary_status?: "pending" | "ready";
+  comparison_feedback?: Schemas["TikTokAnalysis"]["comparison_feedback"];
+  comparison_feedback_status?: Schemas["TikTokAnalysis"]["comparison_feedback_status"];
   stands_out: TikTokAnalysisRow[];
   weaker: TikTokAnalysisRow[];
   usual_ranges: TikTokAnalysisRow[];

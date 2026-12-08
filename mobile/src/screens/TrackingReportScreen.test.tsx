@@ -30,6 +30,8 @@ afterEach(() => {
   jest.restoreAllMocks();
   jest.mocked(getTrackedPost).mockReset();
   jest.mocked(refreshTrackedPost).mockReset();
+  jest.mocked(getTikTokTrackedPost).mockReset();
+  jest.mocked(refreshTikTokTrackedPost).mockReset();
   jest.clearAllMocks();
 });
 
@@ -69,7 +71,10 @@ function postWithUnavailableComparison(
   };
 }
 
-function tikTokPost(summary: string): TikTokTrackedPost {
+function tikTokPost(
+  summary: string,
+  overrides: Partial<NonNullable<TikTokTrackedPost["analysis"]>> = {},
+): TikTokTrackedPost {
   return {
     id: "tiktok-tracked-post",
     video_id: "video-id",
@@ -94,8 +99,43 @@ function tikTokPost(summary: string): TikTokTrackedPost {
         state: "unavailable",
         message: "TikTok comment text is unavailable.",
       },
+      ...overrides,
     },
   };
+}
+
+const tiktokComparison = {
+  verdict: "mixed",
+  overview: "Views and likes moved differently.",
+  strengths: [{ fact_id: "comparison_rows", statement: "Views were above the usual range." }],
+  weaknesses: [{ fact_id: "comparison_rows", statement: "Likes were below the usual range." }],
+  audience_reaction: "TikTok Display API provides the public comment count, but not comment text.",
+  improvements: [{ fact_id: "comparison_rows", statement: "Try the structure of a higher-like post." }],
+  next_test: "Compare likes on the next video.",
+} satisfies NonNullable<NonNullable<TikTokTrackedPost["analysis"]>["comparison_feedback"]>;
+const tiktokSummary = "The existing Summary stays visible.";
+function tiktokComparisonPost(status: "ready" | "pending" | "none"): TikTokTrackedPost {
+  return tikTokPost(tiktokSummary, {
+    comparable: true,
+    comparable_count: 2,
+    summary_status: "ready",
+    comparison_feedback_status: status,
+    comparison_feedback: status === "ready" ? tiktokComparison : null,
+    usual_ranges: [
+      {
+        metric: "views",
+        value: 300,
+        usual_min: 100,
+        usual_max: 200,
+        status: "above",
+        rank: 1,
+        group_size: 3,
+        band_start: 0,
+        band_end: 50,
+        marker: 100,
+      },
+    ],
+  });
 }
 
 const missingComparison = postWithUnavailableComparison(null, "lifetime", {
@@ -106,6 +146,79 @@ const missingComparison = postWithUnavailableComparison(null, "lifetime", {
 });
 
 describe("TrackingReportScreen", () => {
+  it.each(["ready", "none"] as const)(
+    "renders the %s TikTok comparison without refreshing or polling",
+    async (status) => {
+      jest.useFakeTimers();
+      const post = tiktokComparisonPost(status);
+      jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+      const view = await render(
+        <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+      );
+
+      expect(view.getByText(tiktokSummary)).toBeTruthy();
+      expect(view.getByText("Usual range")).toBeTruthy();
+      if (status === "ready") {
+        for (const text of [
+          "How this post compares",
+          "Mixed",
+          tiktokComparison.overview,
+          "Strengths",
+          "Needs work",
+          "Audience reaction",
+          tiktokComparison.audience_reaction,
+          "What to improve",
+          "Next test",
+        ]) {
+          expect(view.getByText(text)).toBeTruthy();
+        }
+      } else {
+        expect(view.queryByText("How this post compares")).toBeNull();
+      }
+      await act(() => jest.advanceTimersByTimeAsync(300_000));
+      expect(getTikTokTrackedPost).toHaveBeenCalledTimes(1);
+      expect(refreshTikTokTrackedPost).not.toHaveBeenCalled();
+      expect(view.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each(["ready", "none"] as const)(
+    "refreshes pending TikTok feedback once and stops polling at %s",
+    async (status) => {
+      jest.useFakeTimers();
+      const post = tiktokComparisonPost("pending");
+      jest
+        .mocked(getTikTokTrackedPost)
+        .mockResolvedValueOnce(post)
+        .mockResolvedValueOnce(post)
+        .mockResolvedValueOnce(tiktokComparisonPost(status));
+      jest.mocked(refreshTikTokTrackedPost).mockResolvedValueOnce(
+        tikTokPost("Updating the summary.", {
+          summary_status: "pending",
+          comparison_feedback_status: "none",
+          comparison_feedback: null,
+        }),
+      );
+
+      const view = await render(
+        <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+      );
+      expect(refreshTikTokTrackedPost).toHaveBeenCalledWith("token", post.id);
+      expect(view.getByText(tiktokSummary)).toBeTruthy();
+      expect(view.getByText("Usual range")).toBeTruthy();
+      expect(view.getByText("Your comparison is being prepared.")).toBeTruthy();
+      expect(view.queryByText("Updating the summary.")).toBeNull();
+
+      await act(() => jest.advanceTimersByTimeAsync(10_000));
+      expect(view.queryByText("Your comparison is being prepared.")).toBeNull();
+      expect(view.queryByText("How this post compares") !== null).toBe(status === "ready");
+      await act(() => jest.advanceTimersByTimeAsync(300_000));
+      expect(getTikTokTrackedPost).toHaveBeenCalledTimes(3);
+      expect(refreshTikTokTrackedPost).toHaveBeenCalledTimes(1);
+      expect(view.queryByRole("alert")).toBeNull();
+    },
+  );
+
   it.each(["Instagram", "TikTok"] as const)(
     "shows two %s posts per row and opens the selected report",
     async (platform) => {
@@ -420,12 +533,17 @@ describe("TrackingReportScreen", () => {
         ...post,
         analysis: { ...post.analysis, summary_status: "ready", summary_sections: summary },
       });
+    jest.mocked(refreshTikTokTrackedPost).mockResolvedValueOnce({
+      ...post,
+      analysis: { ...post.analysis, summary_status: "pending", summary_sections: summary },
+    });
 
     const view = await render(
       <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
     );
     expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
     expect(view.queryByText("Sharing was the clearest signal.")).toBeNull();
+    expect(refreshTikTokTrackedPost).toHaveBeenCalledTimes(1);
     await act(() => jest.advanceTimersByTimeAsync(5_000));
 
     expect(view.getByText("Sharing was the clearest signal.")).toBeTruthy();

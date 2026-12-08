@@ -116,6 +116,7 @@ VERDICTS = {
     "within_usual": "This post's comparable metrics were within the usual range.",
 }
 IMPROVEMENTS = {
+    "likes": "Review the comparable posts with more likes and test one element they use to present the topic.",
     "saves": "Review the most-saved comparable posts and borrow one way they package information for later use.",
     "shares": "Review the most-shared comparable posts and choose one presentation device to test on the same topic.",
     "comments": "Look at the comparable posts that drew more replies and test one of their discussion formats.",
@@ -1750,6 +1751,15 @@ def cached_tiktok_summary(user_id: str, tracked_id: str, facts: list[dict]) -> I
     return None
 
 
+def cached_tiktok_comparison(
+    user_id: str, tracked_id: str, facts: list[dict], consented: bool
+) -> InstagramComparisonFeedback | None:
+    cache = get_content_repository().get_text_cache(user_id, f"tiktok_comparison_feedback:{tracked_id}")
+    if cache and cache.input_hash == _sections_input_hash(facts, COMPARISON_PROMPT_VERSION, consented):
+        return _cache_result(cache, COMPARISON_PROMPT_VERSION, consented, InstagramComparisonFeedback)
+    return None
+
+
 _RETRY_GUIDANCE = {
     "schema": "Return every field required by the response schema with its specified type and size.",
     "invalid_json": "Return a complete valid JSON object.",
@@ -2129,7 +2139,8 @@ def _generate_sections(
             ("tiktok_summary", TIKTOK_SUMMARY_PROMPT_VERSION) if tiktok else ("summary", SUMMARY_PROMPT_VERSION)
         )
     else:
-        generator, version = "comparison_feedback", COMPARISON_PROMPT_VERSION
+        generator = "tiktok_comparison_feedback" if tiktok else "comparison_feedback"
+        version = COMPARISON_PROMPT_VERSION
     repository = get_content_repository()
     key = f"{generator}:{tracked_id}"
     existing = repository.get_text_cache(user_id, key)

@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, require_user
 from backend.services.account_insights import is_post_mature, rank_by_views
-from backend.services.instagram_feedback import InstagramSummarySections
+from backend.services.instagram_feedback import (
+    ComparisonFeedbackStatus,
+    InstagramComparisonFeedback,
+    InstagramSummarySections,
+)
 from backend.services.tiktok import (
     TikTokServiceError,
     build_authorization_url,
@@ -34,7 +38,12 @@ from backend.services.tiktok import (
     token_expiry,
     verify_media_token,
 )
-from backend.services.tiktok_feedback import COMMENT_MESSAGE, refresh_tiktok_summary, tiktok_summary
+from backend.services.tiktok_feedback import (
+    COMMENT_MESSAGE,
+    refresh_tiktok_feedback,
+    tiktok_report_feedback,
+    tiktok_usual_ranges,
+)
 from backend.storage.models import TikTokConnection
 from backend.storage.oci_object_storage import OCIStorageConfigurationError, download_private_bytes
 from backend.storage.tiktok_repository import TikTokRepositoryError, get_tiktok_repository
@@ -72,6 +81,8 @@ class TikTokAnalysis(BaseModel):
     summary: str
     summary_sections: InstagramSummarySections
     summary_status: Literal["pending", "ready"]
+    comparison_feedback: InstagramComparisonFeedback | None
+    comparison_feedback_status: ComparisonFeedbackStatus
     stands_out: list[TikTokRangeRow]
     weaker: list[TikTokRangeRow]
     usual_ranges: list[TikTokRangeRow]
@@ -109,41 +120,9 @@ def _repository_error() -> HTTPException:
     )
 
 
-_TIKTOK_ANALYSIS_METRICS = ("views", "likes", "engagement_rate", "shares", "comments")
-
-
 def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict:
     peers = [item for item in items if item["id"] != selected["id"]]
-    ranges = []
-    for metric in _TIKTOK_ANALYSIS_METRICS:
-        value = selected.get(metric)
-        peer_values = [float(item[metric]) for item in peers if item.get(metric) is not None]
-        if value is None or len(peer_values) < 2:
-            continue
-        low, high = min(peer_values), max(peer_values)
-        numeric = float(value)
-        status = "above" if numeric > high else "below" if numeric < low else "inside"
-        all_values = [numeric, *peer_values]
-        ranked = sorted(all_values, reverse=True)
-        total_min, total_max = min(all_values), max(all_values)
-        marker = 50.0 if total_min == total_max else (numeric - total_min) / (total_max - total_min) * 100
-        band_start = 50.0 if total_min == total_max else (low - total_min) / (total_max - total_min) * 100
-        band_end = 50.0 if total_min == total_max else (high - total_min) / (total_max - total_min) * 100
-        ranges.append(
-            {
-                "metric": metric,
-                "value": numeric,
-                "usual_min": low,
-                "usual_max": high,
-                "status": status,
-                "rank": ranked.index(numeric) + 1,
-                "group_size": len(all_values),
-                "band_start": max(0.0, min(100.0, band_start)),
-                "band_end": max(0.0, min(100.0, band_end)),
-                "marker": max(0.0, min(100.0, marker)),
-            }
-        )
-    summary, pending = tiktok_summary(user_id, selected, items)
+    ranges = tiktok_usual_ranges(selected, peers)
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:
@@ -151,9 +130,7 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
     return {
         "comparable": bool(ranges),
         "comparable_count": len(peers),
-        "summary": " ".join([summary.verdict, *(item.observation for item in summary.insights)]),
-        "summary_sections": summary.model_dump(),
-        "summary_status": "pending" if pending else "ready",
+        **tiktok_report_feedback(user_id, selected, items, ranges),
         "stands_out": [row for row in ranges if row["status"] == "above"],
         "weaker": [row for row in ranges if row["status"] == "below"],
         "usual_ranges": ranges,
@@ -458,9 +435,7 @@ def track_post(payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(re
 
 
 @router.get("/tracked/{tracked_id}", response_model=TikTokTrackedDetail)
-def tracked_post(
-    tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
-) -> dict:
+def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user)) -> dict:
     try:
         repository = get_tiktok_repository()
         post = repository.get_tracked_post(user.id, tracked_id)
@@ -475,8 +450,6 @@ def tracked_post(
     except TikTokRepositoryError:
         raise _repository_error() from None
     analysis = _tiktok_analysis(post, items, user_id=user.id)
-    if background_tasks is not None and analysis["summary_status"] == "pending":
-        background_tasks.add_task(refresh_tiktok_summary, user.id, tracked_id)
     return {**post, "analysis": analysis}
 
 
@@ -507,8 +480,10 @@ def refresh_tracked_post(
             )
         items = repository.tracked_posts(user.id)
         analysis = _tiktok_analysis(refreshed, items, user_id=user.id)
-        if background_tasks is not None and analysis["summary_status"] == "pending":
-            background_tasks.add_task(refresh_tiktok_summary, user.id, tracked_id, retry_template_fallback=True)
+        if background_tasks is not None and (
+            analysis["summary_status"] == "pending" or analysis["comparison_feedback_status"] == "pending"
+        ):
+            background_tasks.add_task(refresh_tiktok_feedback, user.id, tracked_id, retry_template_fallback=True)
         return {**refreshed, "analysis": analysis}
     except TikTokServiceError as exc:
         raise _service_error(exc) from None
