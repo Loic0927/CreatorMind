@@ -25,9 +25,6 @@ export function InsightCard({ data, onOpen, onConsent }: {
         <Text style={[styles.body, styles.bulletText]}>{entry}</Text>
       </View>
     ));
-  const metric = insight?.best_post.headline_metric;
-  const value = metric?.value == null ? "–" : metric.label === "Engagement"
-    ? `${metric.value.toFixed(1)}%` : metric.value.toLocaleString();
 
   return (
     <View style={styles.card}>
@@ -38,10 +35,6 @@ export function InsightCard({ data, onOpen, onConsent }: {
             <Text accessibilityRole="header" style={styles.section}>Outstanding post</Text>
             <View style={styles.thumbnails}>
               {thumbnail(insight.best_post, "Open best post")}
-              <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{value}</Text>
-                <Text style={styles.muted}>{metric?.label}</Text>
-              </View>
             </View>
             {bullets(insight.strengths)}
           </View>
@@ -79,11 +72,9 @@ const styles = StyleSheet.create({
   section: { color: colors.ink, fontSize: 14, fontWeight: "900", marginBottom: 4 },
   body: { color: colors.ink, lineHeight: 21 },
   muted: { color: colors.muted, fontSize: 13 },
-  thumbnail: { width: 48, height: 48, borderRadius: 10, backgroundColor: colors.lineStrong, overflow: "hidden" },
+  thumbnail: { width: 72, height: 72, borderRadius: 12, backgroundColor: colors.lineStrong, overflow: "hidden" },
   image: { width: "100%", height: "100%" },
   thumbnails: { flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 6 },
-  metricBox: { marginLeft: 4 },
-  metricValue: { color: colors.ink, fontSize: 18, fontWeight: "900" },
   bullet: { flexDirection: "row", gap: 8, marginTop: 2 },
   bulletText: { flex: 1 },
   consent: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },

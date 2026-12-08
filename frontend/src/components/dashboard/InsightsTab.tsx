@@ -152,7 +152,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
               {data.highlights.map((item) => (
                 <button key={item.label} onClick={() => onOpen(item.tracked_post_id)} className="h-full text-left">
                   <Card compact className="h-full">
-                    <p className="min-h-8 text-[11px] font-black uppercase tracking-[.06em] text-muted lg:min-h-0">
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">
                       {item.label}
                     </p>
                     <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
@@ -268,18 +268,11 @@ function InsightCard({ data, onOpen, onConsent }: {
       {insight ? (
         <div className="mt-4 space-y-4">
           {bullets("Outstanding post", insight.strengths, (
-            <div className="mt-2 flex items-center gap-3">
-              {thumbnail(insight.best_post, "Open best post", "h-12 w-12")}
-              <div>
-                <p className="text-lg font-black leading-5">{insight.best_post.headline_metric.label === "Engagement"
-                  ? formatRate(insight.best_post.headline_metric.value) : formatNumber(insight.best_post.headline_metric.value)}</p>
-                <p className="text-xs text-muted">{insight.best_post.headline_metric.label}</p>
-              </div>
-            </div>
+            <div className="mt-2 flex gap-2">{thumbnail(insight.best_post, "Open best post", "h-[72px] w-[72px]")}</div>
           ))}
           {bullets("Need improvement", insight.weaknesses, (
             <div className="mt-2 flex gap-2">{insight.weakest_posts.map((post, index) =>
-              thumbnail(post, `Open weaker post ${index + 1}`, "h-12 w-12"))}</div>
+              thumbnail(post, `Open weaker post ${index + 1}`, "h-[72px] w-[72px]"))}</div>
           ))}
           {bullets("Next post recipe", insight.next_post_plan)}
         </div>
@@ -451,7 +444,7 @@ function TikTokInsights({
               {highlights.map(({ label, post, metric }) => (
                 <button key={label} onClick={() => onOpen(`tiktok:${post.id}`)} className="h-full text-left">
                   <Card compact className="h-full">
-                    <p className="min-h-8 text-[11px] font-black uppercase tracking-[.06em] text-muted lg:min-h-0">
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">
                       {label}
                     </p>
                     <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
