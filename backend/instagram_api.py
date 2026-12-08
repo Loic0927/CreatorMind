@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 from backend.auth import AuthenticatedUser, has_ai_processing_consent, require_user
 from backend.services.account_insights import build_account_insights, build_post_analysis, comparison_peer_items
 from backend.services.comments import audience_comment_state
-from backend.services.insight_refresh import refresh_cached_insights
+from backend.services.insight_refresh import instagram_insight_posts, refresh_account_insight, refresh_cached_insights
+from backend.services.insight_texts import REFLECTION_CACHE_KEY, build_account_insight
 from backend.services.instagram import (
     InstagramServiceError,
     aggregate_seven_days,
@@ -883,7 +884,7 @@ def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_us
 
 
 @router.get("/insights/account")
-def account_insights(user: AuthenticatedUser = Depends(require_user)):
+def account_insights(user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None):
     """Return stored metric and suggestion caches without calling providers."""
 
     user_id = current_user(user)
@@ -899,7 +900,7 @@ def account_insights(user: AuthenticatedUser = Depends(require_user)):
     suggestion, suggestion_status, suggestion_resolved = _cached_text_with_status(
         content,
         user_id,
-        "reflection:latest-post",
+        REFLECTION_CACHE_KEY,
         pending_when_missing=False,
     )
     # Build this once: it is pure, and includes both highlights and the
@@ -920,6 +921,20 @@ def account_insights(user: AuthenticatedUser = Depends(require_user)):
             suggestion_status = "pending"
         else:
             suggestion_status = "none"
+    result.update(
+        build_account_insight(
+            user_id,
+            "instagram",
+            instagram_insight_posts(items, result["performance_posts"]),
+            repository=content,
+            consented=consented,
+        )
+    )
+    if result["insight_status"] == "pending" and background_tasks is not None:
+        background_tasks.add_task(refresh_account_insight, user_id, "instagram")
+    if result["insight"]:
+        result["next_post_suggestion"] = " ".join(result["insight"]["next_post_plan"])
+        suggestion_status = "ready"
     result["next_post_suggestion_status"] = suggestion_status
     result["sync_status"] = (
         "reconnect_required"
@@ -932,7 +947,9 @@ def account_insights(user: AuthenticatedUser = Depends(require_user)):
 
 
 @router.delete("/tracked-posts/{tracked_id}")
-def stop_tracking(tracked_id: str, user: AuthenticatedUser = Depends(require_user)):
+def stop_tracking(
+    tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+):
     if not get_content_repository().stop_tracked(current_user(user), tracked_id):
         raise HTTPException(
             status_code=404,
@@ -941,6 +958,8 @@ def stop_tracking(tracked_id: str, user: AuthenticatedUser = Depends(require_use
                 "message": "Tracked post was not found.",
             },
         )
+    if background_tasks is not None:
+        background_tasks.add_task(refresh_account_insight, current_user(user), "instagram")
     return {"stopped": True}
 
 

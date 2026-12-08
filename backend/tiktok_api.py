@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, require_user
 from backend.services.account_insights import is_post_mature, rank_by_views
+from backend.services.insight_refresh import refresh_account_insight
+from backend.services.insight_texts import build_account_insight, tiktok_insight_posts
 from backend.services.instagram_feedback import (
     ComparisonFeedbackStatus,
     InstagramComparisonFeedback,
@@ -369,7 +371,8 @@ def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_ta
         items = get_tiktok_repository().tracked_posts(user.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
-    if background_tasks is not None and _stale_tiktok_posts(items):
+    stale = _stale_tiktok_posts(items) if background_tasks is not None else []
+    if stale:
         background_tasks.add_task(_refresh_stale_tiktok_metrics, user.id)
     now = datetime.now(UTC)
     # The tracked feed is a single video format.
@@ -380,7 +383,15 @@ def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_ta
             if item["views"] is not None and is_post_mature(item["published_at"], now)
         }
     )
-    return {"items": [{**item, "rank": ranks.get(item["id"])} for item in items]}
+    insight = build_account_insight(user.id, "tiktok", tiktok_insight_posts(items, now))
+    if insight["insight_status"] == "pending" and background_tasks is not None and not stale:
+        background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
+    return {
+        "items": [{**item, "rank": ranks.get(item["id"])} for item in items],
+        **insight,
+        "next_post_suggestion": " ".join(insight["insight"]["next_post_plan"]) if insight["insight"] else None,
+        "next_post_suggestion_status": insight["insight_status"],
+    }
 
 
 def _stale_tiktok_posts(items: list[dict]) -> list[dict]:
@@ -413,12 +424,15 @@ def _refresh_stale_tiktok_metrics(user_id: str) -> None:
         # Existing metrics remain available while the provider is unavailable.
         pass
     finally:
+        refresh_account_insight(user_id, "tiktok")
         with _METRICS_REFRESH_LOCK:
             _METRICS_REFRESH_USERS.discard(user_id)
 
 
 @router.post("/tracked")
-def track_post(payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(require_user)) -> dict:
+def track_post(
+    payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+) -> dict:
     connection_value = active_connection(user.id)
     try:
         videos = fetch_user_videos(access_token_for(connection_value))
@@ -427,7 +441,10 @@ def track_post(payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(re
             raise HTTPException(
                 status_code=404, detail={"code": "tiktok_video_not_found", "message": "TikTok post was not found."}
             )
-        return get_tiktok_repository().track_post(user.id, video)
+        post = get_tiktok_repository().track_post(user.id, video)
+        if background_tasks is not None:
+            background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
+        return post
     except TikTokServiceError as exc:
         raise _service_error(exc) from None
     except TikTokRepositoryError:
@@ -484,6 +501,8 @@ def refresh_tracked_post(
             analysis["summary_status"] == "pending" or analysis["comparison_feedback_status"] == "pending"
         ):
             background_tasks.add_task(refresh_tiktok_feedback, user.id, tracked_id, retry_template_fallback=True)
+        if background_tasks is not None:
+            background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
         return {**refreshed, "analysis": analysis}
     except TikTokServiceError as exc:
         raise _service_error(exc) from None
@@ -492,7 +511,9 @@ def refresh_tracked_post(
 
 
 @router.delete("/tracked/{tracked_id}")
-def delete_tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user)) -> dict:
+def delete_tracked_post(
+    tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+) -> dict:
     try:
         deleted = get_tiktok_repository().delete_tracked_post(user.id, tracked_id)
     except TikTokRepositoryError:
@@ -502,6 +523,8 @@ def delete_tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(requi
             status_code=404,
             detail={"code": "tiktok_tracked_post_not_found", "message": "TikTok post was not found."},
         )
+    if background_tasks is not None:
+        background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
     return {"stopped": True}
 
 

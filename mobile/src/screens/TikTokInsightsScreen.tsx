@@ -3,9 +3,11 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { LoadingAnimation } from "../components/LoadingAnimation";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { UnifiedPicker } from "../components/UnifiedPicker";
-import { getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
+import { getTikTokTrackedPosts, grantAIProcessingConsent, refreshTikTokTrackedPost } from "../services/api";
+import { AiConsentModal } from "../components/AiConsentModal";
+import { InsightCard } from "../components/InsightCard";
 import { colors } from "../theme/colors";
-import { TikTokMetricKey, TikTokTrackedPost } from "../types";
+import { TikTokMetricKey, TikTokTrackedList, TikTokTrackedPost } from "../types";
 
 type SortKey = TikTokMetricKey | "newest";
 const sortKeys: SortKey[] = ["newest", "views", "likes", "engagement_rate", "shares", "comments"];
@@ -36,7 +38,10 @@ export function TikTokInsightsScreen({
   onOpen: (post: TikTokTrackedPost) => void;
   onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
-  const [items, setItems] = useState<TikTokTrackedPost[]>([]);
+  const [data, setData] = useState<TikTokTrackedList>({ items: [] });
+  const { items } = data;
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
   const [sort, setSort] = useState<SortKey>("newest");
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -46,8 +51,8 @@ export function TikTokInsightsScreen({
   const load = useCallback(
     () =>
       getTikTokTrackedPosts(accessToken)
-        .then(({ items: nextItems }) => {
-          setItems(nextItems);
+        .then((next) => {
+          setData(next);
           setError("");
         })
         .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load TikTok insights."))
@@ -58,6 +63,13 @@ export function TikTokInsightsScreen({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (data.insight_status !== "pending") return;
+    const timer = setInterval(() => void load(), 4000);
+    const stop = setTimeout(() => clearInterval(timer), 60000);
+    return () => { clearInterval(timer); clearTimeout(stop); };
+  }, [data.insight_status, load]);
 
   const sorted = useMemo(() => {
     const result = [...items].sort((left, right) => {
@@ -105,8 +117,7 @@ export function TikTokInsightsScreen({
     setRefreshing(post.id);
     try {
       await refreshTikTokTrackedPost(accessToken, post.id);
-      const { items: nextItems } = await getTikTokTrackedPosts(accessToken);
-      setItems(nextItems);
+      setData(await getTikTokTrackedPosts(accessToken));
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not refresh TikTok metrics.");
@@ -115,7 +126,18 @@ export function TikTokInsightsScreen({
     }
   };
 
-  const strongest = highlights.find((item) => item.label === "Highest engagement")?.post;
+  const acceptConsent = async () => {
+    setSavingConsent(true);
+    try {
+      await grantAIProcessingConsent(accessToken);
+      setConsentOpen(false);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save AI processing consent.");
+    } finally {
+      setSavingConsent(false);
+    }
+  };
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <PlatformNavigator value="TikTok" onChange={onPlatformChange} />
@@ -152,15 +174,11 @@ export function TikTokInsightsScreen({
               ))}
             </View>
           ) : null}
-          {strongest && items.length >= 3 ? (
-            <View style={styles.card}>
-              <Text style={styles.section}>Next post suggestion</Text>
-              <Text style={styles.body}>
-                Your strongest tracked TikTok by engagement is “{strongest.caption || "TikTok post"}”. Test one similar
-                opening or format in your next post while changing only one creative element.
-              </Text>
-            </View>
-          ) : null}
+          <InsightCard data={data} onConsent={() => setConsentOpen(true)} onOpen={(id) => {
+            const post = items.find((item) => item.id === id);
+            if (post) onOpen(post);
+          }} />
+          <AiConsentModal visible={consentOpen} busy={savingConsent} onAccept={acceptConsent} onNotNow={() => setConsentOpen(false)} />
           <View style={styles.card}>
             <View style={styles.postsHeader}>
               <Text style={styles.section}>Posts</Text>

@@ -922,6 +922,33 @@ def test_account_insights_reads_cached_suggestion_once_without_generation(monkey
     assert resolved_empty["next_post_suggestion_status"] == "none"
 
 
+def test_account_insights_returns_structured_text_with_live_post_data(monkeypatch):
+    now = datetime.now(UTC)
+    items = [_api_item(str(i), now, views=100 * i) for i in range(1, 7)]
+    content = _CacheContent({
+        ("user-1", "account_insight:instagram"): SimpleNamespace(
+            prompt_version=insight_texts.INSIGHT_VERSION,
+            text='{"best":"tracked-6","weakest":["tracked-1","tracked-2"],"text":'
+                 '{"strengths":["Saved strength."],"weaknesses":["Saved contrast."],'
+                 '"next_post_plan":["Saved recipe."]}}',
+        )
+    })
+    items[-1]["media"].thumbnail_url = "https://example.test/latest.jpg"
+    monkeypatch.setattr(instagram_api, "stored_connection", lambda _: None)
+    monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
+    monkeypatch.setattr(instagram_api, "load_tracked_items", lambda *args, **kwargs: (items, {}))
+    user = AuthenticatedUser(id="user-1", email="user@example.test", token_hash="hash")
+
+    result = instagram_api.account_insights(user)
+
+    assert result["insight_status"] == "ready"
+    assert result["insight"]["best_post"]["thumbnail_url"] == "https://example.test/latest.jpg"
+    assert result["insight"]["best_post"]["headline_metric"]["value"] == items[-1]["latest"].reach
+    assert result["next_post_suggestion"] == "Saved recipe."
+    assert result["next_post_suggestion_status"] == "ready"
+
+
 def test_account_insights_hides_cached_suggestion_when_consent_is_revoked(monkeypatch):
     now = datetime.now(UTC)
     items = [_api_item(str(index), now - timedelta(minutes=index), views=100 + index) for index in range(7)]

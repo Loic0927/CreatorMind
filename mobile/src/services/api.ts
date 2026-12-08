@@ -12,6 +12,7 @@ import {
   SocialPlatform,
   TikTokConnection,
   TikTokMedia,
+  TikTokTrackedList,
   TikTokTrackedPost,
   TrackedPost,
   TrackedPostListResponse,
@@ -53,7 +54,7 @@ export const getInstagramMedia = (token: string) =>
 export const getTikTokConnection = (token: string) => request<TikTokConnection>("/api/tiktok/connection", token);
 export const getTikTokMedia = (token: string) => request<{ items: TikTokMedia[] }>("/api/tiktok/media", token);
 export const getTikTokTrackedPosts = (token: string) =>
-  request<{ items: TikTokTrackedPost[] }>("/api/tiktok/tracked", token);
+  request<TikTokTrackedList>("/api/tiktok/tracked", token);
 export const getTikTokTrackedPost = (token: string, id: string) =>
   request<TikTokTrackedPost>(`/api/tiktok/tracked/${encodeURIComponent(id)}`, token);
 export const trackTikTokPost = (token: string, videoId: string) =>

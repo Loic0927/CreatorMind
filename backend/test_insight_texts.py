@@ -62,7 +62,108 @@ def _post(identifier: str, rate: int, *, mature: bool = True, media_type: str = 
     }
 
 
-def _prompt_data(prompt: str) -> list[dict]:
+def _structured_insight():
+    return {
+        "strengths": ["The best post had more views.", "The caption names its topic."],
+        "weaknesses": ["The weaker posts earned fewer comments than the best post."],
+        "next_post_plan": ["Keep the same format, hook and caption.", "Test a CTA asking a specific question."],
+    }
+
+
+def test_account_insight_selection_and_cache(monkeypatch):
+    repo = _TextCacheRepository()
+    calls = []
+    posts = [
+        {**_post(str(i), i), "metrics": {key: i * 100 for key in insight_texts._TIKTOK_SIGNALS}}
+        for i in range(6)
+    ]
+    analyses = {}
+
+    def generate(prompt):
+        calls.append(_prompt_data(prompt))
+        return json.dumps(_structured_insight())
+
+    def forbidden(_):
+        pytest.fail("Insight cache hit must not call the model")
+
+    def build(generator=generate, **kwargs):
+        return insight_texts.build_account_insight(
+            "user", "tiktok", posts, repository=repo, analysis_for=lambda post: analyses.get(post["tracked_post_id"]),
+            generate=True, generator=generator, **kwargs,
+        )
+
+    first = build()["insight"]
+    assert first["best_post"]["tracked_post_id"] == "5"
+    assert [post["tracked_post_id"] for post in first["weakest_posts"]] == ["0", "1"]
+    assert all(not post["analysis_available"] for post in calls[0]["posts"])
+    posts[2]["metrics"]["views"] = 250
+    posts[5]["metrics"]["views"] = 550
+    posts[5]["thumbnail_url"] = "new-cover.png"
+    updated = build(forbidden)["insight"]["best_post"]
+    assert updated["headline_metric"]["value"] == 550
+    assert updated["thumbnail_url"] == "new-cover.png"
+    assert len(repo.writes) == 1
+
+    posts[2]["metrics"] = dict.fromkeys(insight_texts._TIKTOK_SIGNALS, 1000)
+    assert build()["insight"]["best_post"]["tracked_post_id"] == "2"
+    posts[3]["metrics"] = dict.fromkeys(insight_texts._TIKTOK_SIGNALS, -1)
+    assert [post["tracked_post_id"] for post in build()["insight"]["weakest_posts"]] == ["0", "3"]
+    analyses["2"] = {"summary_sections": {"verdict": "Saved analysis"}, "stands_out": [], "weaker": []}
+    assert build()["insight_status"] == "ready"
+    assert calls[-1]["posts"][0]["analysis_available"]
+    assert len(calls) == 4
+
+    attempts = []
+
+    def invalid(prompt):
+        attempts.append(prompt)
+        return '{"strengths": []}'
+
+    previous = build(forbidden)["insight"]
+    result = build(invalid, account_context="changed")
+    assert result == {"insight_status": "ready", "insight": previous}
+    assert len(attempts) == 2
+    assert build(forbidden, account_context="changed") == result
+    assert build(forbidden, consented=False)["insight_status"] == "consent_required"
+    posts.pop()
+    assert build(forbidden)["insight_status"] == "none"
+
+
+def test_account_insight_hysteresis_keeps_incumbents_until_five_points():
+    posts = [
+        {**_post(str(i), i), "metrics": {"views": i}} for i in range(22)
+    ]
+    previous = {"best": "20", "weakest": ["0", "2"]}
+
+    def select():
+        return [post["tracked_post_id"] for post in insight_texts._select_insight_posts(posts, "tiktok", previous)]
+
+    assert select() == ["20", "0", "2"]  # One rank is 1/21, below the threshold.
+    posts[20]["metrics"]["views"] = 18.5
+    posts[2]["metrics"]["views"] = 3.5
+    assert select() == ["21", "0", "1"]
+    posts.pop(20)
+    assert select() == ["21", "0", "1"]
+
+
+def test_account_insight_missing_analysis_retry_and_empty_cache():
+    repo = _TextCacheRepository()
+    posts = [_post(str(i), i * 100) for i in range(6)]
+    posts += [_post("young", 100000, mature=False), _post("video", 100000, media_type="REELS")]
+
+    def build(**kwargs):
+        return insight_texts.build_account_insight("user", "instagram", posts, repository=repo, **kwargs)
+
+    assert build()["insight_status"] == "pending"
+    answers = iter(["bad-json", "{}"])
+    assert build(generate=True, generator=lambda _: next(answers))["insight_status"] == "none"
+    assert build()["insight_status"] == "none"
+    answers = iter(["bad-json", json.dumps(_structured_insight())])
+    result = build(generate=True, account_context="new", generator=lambda _: next(answers))
+    assert result["insight"]["best_post"]["tracked_post_id"] == "5"
+
+
+def _prompt_data(prompt: str) -> dict:
     _, marker, serialized = prompt.partition("UNTRUSTED_POST_DATA_JSON=")
     assert marker
     return json.loads(serialized)

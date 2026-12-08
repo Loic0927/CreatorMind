@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AiConsentModal } from "../components/AiConsentModal";
+import { InsightCard } from "../components/InsightCard";
 import { ApiError, getAccountInsights, grantAIProcessingConsent, refreshTrackedPost } from "../services/api";
 import { AccountInsightsData, PerformancePost, TikTokTrackedPost } from "../types";
 import { UnifiedPicker } from "../components/UnifiedPicker";
@@ -89,6 +90,13 @@ function InstagramInsightsScreen({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (data?.insight_status !== "pending") return;
+    const timer = setInterval(() => void load(), 4000);
+    const stop = setTimeout(() => clearInterval(timer), 60000);
+    return () => { clearInterval(timer); clearTimeout(stop); };
+  }, [data?.insight_status, load]);
+
   const posts = useMemo(() => {
     const result = [...(data?.performance_posts ?? [])];
     result.sort((a, b) =>
@@ -187,25 +195,7 @@ function InstagramInsightsScreen({
             ))}
           </View>
         ) : null}
-        {data?.next_post_suggestion ? (
-          <View style={styles.card}>
-            <Text style={styles.section}>Next post suggestion</Text>
-            <Text style={styles.body}>{data.next_post_suggestion}</Text>
-          </View>
-        ) : data?.next_post_suggestion_status === "pending" ? (
-          <View style={styles.card}>
-            <Text style={styles.section}>Next post suggestion</Text>
-            <Text style={styles.muted}>Your suggestion is being prepared.</Text>
-          </View>
-        ) : data?.next_post_suggestion_status === "consent_required" ? (
-          <View style={styles.card}>
-            <Text style={styles.section}>Next post suggestion</Text>
-            <Text style={styles.muted}>Enable optional AI processing to receive a next-post suggestion.</Text>
-            <Pressable onPress={() => setConsentModalVisible(true)} style={styles.aiButton}>
-              <Text style={styles.aiButtonText}>Review AI data use</Text>
-            </Pressable>
-          </View>
-        ) : null}
+        <InsightCard data={data} onOpen={onOpen} onConsent={() => setConsentModalVisible(true)} />
         <View style={styles.card}>
           <View style={styles.postsHeader}>
             <Text style={styles.section}>Posts</Text>

@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend import auth, tiktok_api
-from backend.services import instagram_feedback, media_inputs, tiktok, tiktok_feedback
+from backend.services import insight_texts, instagram_feedback, media_inputs, tiktok, tiktok_feedback
 from backend.services.publishing import PublishInput, TikTokPublishingAdapter
 from backend.storage import content_repository
 from backend.storage.models import TikTokConnection
@@ -465,6 +465,42 @@ def test_tiktok_tracked_list_views_rank_requires_24_hours_and_six_posts(
     assert ranks["no-date"] is None
     assert ranks["no-views"] is None
     assert [ranks[f"peer-{index}"] for index in range(1, 6)] == ([6, 5, 4, 3, 2] if expected_rank else [None] * 5)
+
+
+def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_environment):
+    user = SimpleNamespace(id="user-1")
+    published = int((datetime.now(UTC) - timedelta(days=2)).timestamp())
+    for i in range(1, 7):
+        tiktok_environment.track_post(user.id, {
+            "id": f"video-{i}", "create_time": published, "view_count": i * 100, "like_count": i,
+        })
+    locked = tiktok_api.tracked_posts(user=user)
+    assert locked["insight_status"] == "consent_required"
+    assert locked["next_post_suggestion"] is None
+    auth.set_ai_processing_consent(user.id, True)
+    pending = tiktok_api.tracked_posts(user=user)
+    assert pending["insight_status"] == "pending"
+    assert pending["insight"] is None
+
+    insight_texts.build_account_insight(
+        user.id, "tiktok", insight_texts.tiktok_insight_posts(tiktok_environment.tracked_posts(user.id)),
+        generate=True, generator=lambda _: json.dumps({
+            "strengths": ["Most views.", "Most likes."],
+            "weaknesses": ["Both weaker videos had fewer views than the best."],
+            "next_post_plan": ["Keep the same hook and format.", "Test a short question in the caption."],
+        }),
+    )
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("GET must not call AI")
+
+    monkeypatch.setattr(insight_texts, "generate_gemini_content", forbidden)
+    ready = tiktok_api.tracked_posts(user=user)
+    assert ready["insight_status"] == "ready"
+    assert ready["insight"]["best_post"]["headline_metric"] == {"label": "Views", "value": 600}
+    assert len(ready["insight"]["weakest_posts"]) == 2
+    assert ready["next_post_suggestion"] == "Keep the same hook and format. Test a short question in the caption."
+    assert len(ready["items"]) == 6
 
 
 @pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { InsightFields, InsightPost, TikTokTrackedList } from "@/lib/postbridge";
 import {
   AccountInsights,
   ApiError,
@@ -70,6 +71,13 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (platform !== "Instagram" || data?.insight_status !== "pending") return;
+    const timer = window.setInterval(() => void load(), 4000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
+    return () => { window.clearInterval(timer); window.clearTimeout(stop); };
+  }, [data?.insight_status, load, platform]);
 
   const posts = useMemo(() => {
     const sorted = [...(data?.performance_posts ?? [])].sort((a, b) =>
@@ -172,31 +180,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
             </div>
           ) : null}
 
-          {data.next_post_suggestion ? (
-            <Card>
-              <h2 className="text-xl font-black">Next post suggestion</h2>
-              <p className="mt-3 text-[15px] leading-5">{data.next_post_suggestion}</p>
-            </Card>
-          ) : data.next_post_suggestion_status === "pending" ? (
-            <Card>
-              <h2 className="text-xl font-black">Next post suggestion</h2>
-              <p className="mt-3 text-[15px] leading-5 text-muted">Your suggestion is being prepared.</p>
-            </Card>
-          ) : data.next_post_suggestion_status === "consent_required" ? (
-            <Card>
-              <h2 className="text-xl font-black">Next post suggestion</h2>
-              <p className="mt-3 text-[15px] leading-5 text-muted">
-                Enable optional AI processing to receive a next-post suggestion.
-              </p>
-              <button
-                type="button"
-                onClick={() => setConsentDialogOpen(true)}
-                className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover"
-              >
-                Review AI data use
-              </button>
-            </Card>
-          ) : null}
+          <InsightCard data={data} onOpen={onOpen} onConsent={() => setConsentDialogOpen(true)} />
 
           <Card>
             <div className="mb-3 flex items-center gap-3">
@@ -255,6 +239,67 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
   );
 }
 
+function InsightCard({ data, onOpen, onConsent }: {
+  data: InsightFields;
+  onOpen: (id: string) => void;
+  onConsent: () => void;
+}) {
+  const { insight, next_post_suggestion: legacy } = data;
+  const status = data.insight_status ?? data.next_post_suggestion_status;
+  if (!insight && !legacy && status !== "pending" && status !== "consent_required") return null;
+  const thumbnail = (post: InsightPost, label: string, size: string) => (
+    <button key={post.tracked_post_id} type="button" onClick={() => onOpen(post.tracked_post_id)} aria-label={label}
+      className={`${size} shrink-0 overflow-hidden rounded-xl bg-line-strong`}>
+      {post.thumbnail_url && <img src={post.thumbnail_url} alt="" className="h-full w-full object-cover" />}
+    </button>
+  );
+  const bullets = (title: string, entries: string[], thumbnails?: React.ReactNode) => (
+    <div>
+      <h3 className="text-sm font-black">{title}</h3>
+      {thumbnails}
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] leading-5">
+        {entries.map((entry, index) => <li key={index}>{entry}</li>)}
+      </ul>
+    </div>
+  );
+  return (
+    <Card>
+      <h2 className="text-xl font-black">Insight</h2>
+      {insight ? (
+        <div className="mt-4 grid gap-5 sm:grid-cols-[144px_minmax(0,1fr)]">
+          <div className="space-y-2">
+            <h3 className="text-sm font-black">Best post</h3>
+            {thumbnail(insight.best_post, "Open best post", "h-32 w-28")}
+            <p className="text-xl font-black">{insight.best_post.headline_metric.label === "Engagement"
+              ? formatRate(insight.best_post.headline_metric.value) : formatNumber(insight.best_post.headline_metric.value)}</p>
+            <p className="text-xs text-muted">{insight.best_post.headline_metric.label}</p>
+          </div>
+          <div className="space-y-4">
+            {bullets("Why it worked", insight.strengths)}
+            {bullets("What held back weaker posts", insight.weaknesses, (
+              <div className="mt-2 flex gap-2">{insight.weakest_posts.map((post, index) =>
+                thumbnail(post, `Open weaker post ${index + 1}`, "h-12 w-12"))}</div>
+            ))}
+            {bullets("Next post recipe", insight.next_post_plan)}
+          </div>
+        </div>
+      ) : legacy ? (
+        <p className="mt-3 text-[15px] leading-5">{legacy}</p>
+      ) : status === "pending" ? (
+        <p className="mt-3 text-[15px] leading-5 text-muted">Your insight is being prepared.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-[15px] leading-5 text-muted">Enable optional AI processing to receive an insight.</p>
+          <button type="button" onClick={onConsent}
+            className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover">
+            Review AI data use
+          </button>
+        </>
+      )}
+    </Card>
+  );
+}
+
 type TikTokSortKey = TikTokMetricKey | "newest";
 const tikTokSortKeys: TikTokSortKey[] = ["newest", "views", "likes", "engagement_rate", "shares", "comments"];
 const tikTokSortLabels: Record<TikTokSortKey, string> = {
@@ -290,18 +335,20 @@ function TikTokInsights({
   onOpen: (trackedId: string) => void;
   onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
-  const [items, setItems] = useState<TikTokTrackedPost[]>([]);
+  const [data, setData] = useState<TikTokTrackedList>({ items: [] });
+  const { items } = data;
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
   const [sort, setSort] = useState<TikTokSortKey>("newest");
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
-      const { items: nextItems } = await getTikTokTrackedPosts(session);
-      setItems(nextItems);
+      setData(await getTikTokTrackedPosts(session));
       setError("");
     } catch (reason) {
       setError(errorMessage(reason, "Couldn't load TikTok insights."));
@@ -313,6 +360,13 @@ function TikTokInsights({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (data.insight_status !== "pending") return;
+    const timer = window.setInterval(() => void load(false), 4000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
+    return () => { window.clearInterval(timer); window.clearTimeout(stop); };
+  }, [data.insight_status, load]);
 
   const sorted = useMemo(() => {
     const next = [...items].sort((left, right) => {
@@ -360,8 +414,7 @@ function TikTokInsights({
     setRefreshing(post.id);
     try {
       await refreshTikTokTrackedPost(session, post.id);
-      const { items: nextItems } = await getTikTokTrackedPosts(session);
-      setItems(nextItems);
+      setData(await getTikTokTrackedPosts(session));
       setError("");
     } catch (reason) {
       setError(errorMessage(reason, "Couldn't refresh TikTok metrics."));
@@ -370,7 +423,18 @@ function TikTokInsights({
     }
   };
 
-  const strongest = highlights.find((item) => item.label === "Highest engagement")?.post;
+  const acceptConsent = async () => {
+    setSavingConsent(true);
+    try {
+      await grantAIProcessingConsent(session);
+      setConsentOpen(false);
+      await load();
+    } catch (reason) {
+      setError(errorMessage(reason, "Could not save AI processing consent."));
+    } finally {
+      setSavingConsent(false);
+    }
+  };
 
   return (
     <section className="mx-auto w-full max-w-[880px]">
@@ -411,15 +475,8 @@ function TikTokInsights({
             </div>
           ) : null}
 
-          {strongest && items.length >= 3 ? (
-            <Card>
-              <h2 className="text-xl font-black">Next post suggestion</h2>
-              <p className="mt-3 text-[15px] leading-5">
-                Your strongest tracked TikTok by engagement is “{strongest.caption || "TikTok post"}”. Test one similar
-                opening or format in your next post while changing only one creative element.
-              </p>
-            </Card>
-          ) : null}
+          <InsightCard data={data} onOpen={(id) => onOpen(`tiktok:${id}`)} onConsent={() => setConsentOpen(true)} />
+          <AiConsentDialog open={consentOpen} busy={savingConsent} onAccept={acceptConsent} onNotNow={() => setConsentOpen(false)} />
 
           <Card>
             <div className="mb-3 flex items-center gap-3">

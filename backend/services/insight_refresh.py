@@ -10,12 +10,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from backend.auth import get_account_context
-from backend.services.account_insights import build_account_insights
+from backend.auth import get_account_context, has_ai_processing_consent
+from backend.services.account_insights import _latest, performance_posts
 from backend.services.feedback import refresh_summary_for_user
-from backend.services.insight_texts import audience_description, next_post_suggestion
+from backend.services.insight_texts import audience_description, build_account_insight, tiktok_insight_posts
 from backend.services.instagram import instagram_comment_ingestion_enabled
 from backend.services.tracked_items import load_tracked_items
+from backend.storage.content_repository import get_content_repository
 from backend.storage.instagram_repository import get_instagram_repository
 
 LOGGER = logging.getLogger("postbridge.insight_refresh")
@@ -27,25 +28,8 @@ def _internal_posts(items: list[dict[str, Any]], performance_posts: list[dict[st
     for post in performance_posts:
         source = by_tracking_id.get(post["tracked_post_id"], {})
         media = source.get("media")
-        latest = source.get("latest")
-        snapshots = list(source.get("snapshots") or [])
-        if latest is not None and not any(snapshot is latest for snapshot in snapshots):
-            snapshots.append(latest)
-
-        def snapshot_metrics(snapshot: Any) -> dict[str, Any]:
-            return {
-                "reach": getattr(snapshot, "reach", None),
-                "views": getattr(snapshot, "views", None),
-                "saves": getattr(snapshot, "saves", None),
-                "shares": getattr(snapshot, "shares", None),
-                "comments": getattr(snapshot, "comments", None),
-                "average_watch_time_ms": getattr(snapshot, "average_watch_time_ms", None),
-            }
-
-        # Watch time is generator-only context: exposing it in the account
-        # response would require a separate public contract change. The
-        # private history lets the Reflection make a same-age comparison when
-        # the newest post is still young, without changing that public shape.
+        latest = _latest(source)
+        # Watch time is internal to Insight scoring, not the Posts table.
         metrics = {
             **(post.get("metrics") or {}),
             "average_watch_time_ms": getattr(latest, "average_watch_time_ms", None),
@@ -54,12 +38,7 @@ def _internal_posts(items: list[dict[str, Any]], performance_posts: list[dict[st
             {
                 **post,
                 "metrics": metrics,
-                "caption": str(media.caption) if media else "",
-                "latest_captured_at": getattr(latest, "captured_at", None),
-                "history": [
-                    {"captured_at": getattr(snapshot, "captured_at", None), "metrics": snapshot_metrics(snapshot)}
-                    for snapshot in snapshots
-                ],
+                "caption": (media.caption or "") if media else "",
             }
         )
     return result
@@ -75,6 +54,9 @@ def refresh_cached_insights(
     Individual failures are isolated so a transient model/configuration issue
     cannot turn a completed metric capture into a failed tracking operation.
     """
+
+    if tracked_post_id is None and has_ai_processing_consent(user_id):
+        refresh_account_insight(user_id, "tiktok")
 
     account = get_instagram_repository().get_connection(user_id)
     if account is None:
@@ -114,13 +96,89 @@ def refresh_cached_insights(
             type(exc).__name__,
         )
 
+    refresh_account_insight(user_id, "instagram", items, comments_by_tracking)
+
+
+def instagram_insight_posts(items: list[dict], posts: list[dict] | None = None) -> list[dict]:
+    active = {item["tracking"].id: item for item in items if getattr(item["tracking"], "is_active", True)}
+    if posts is None:
+        posts = performance_posts(list(active.values()))
+    return _internal_posts(list(active.values()), [post for post in posts if post["tracked_post_id"] in active])
+
+
+def _saved_analysis(repository: Any, user_id: str, platform: str, post: dict, media: Any = None) -> dict | None:
+    # Use the persisted Analyze result, not the live report builder: that
+    # builder can change when unrelated metrics move and may return templates.
+    from backend.services import instagram_feedback as feedback
+
+    tracked_id = post["tracked_post_id"]
+    prefix = "tiktok_" if platform == "tiktok" else ""
+
+    def cached(kind: str) -> Any:
+        return repository.get_text_cache(user_id, f"{prefix}{kind}:{tracked_id}")
+
+    summary = feedback._cache_result(cached("summary"), feedback.SUMMARY_PROMPT_VERSION,
+                                     True, feedback.InstagramSummarySections)
+    comparison_entry = cached("comparison_feedback")
+    comparison = feedback._cache_result(comparison_entry, feedback.COMPARISON_PROMPT_VERSION,
+                                        True, feedback.InstagramComparisonFeedback)
+    rows = []
+    if comparison:
+        rows = next((fact.get("evidence", {}).get("rows", []) for fact in comparison_entry.facts_json
+                     if fact.get("id") == "comparison_rows"), [])
+    media_result = None
+    if platform == "tiktok":
+        from backend.services.tiktok_feedback import _cover_hash
+
+        entry = cached("media_analysis")
+        if entry:
+            media_result = feedback._cached_media_fact(entry, _cover_hash(post.get("thumbnail_url")))
+    elif media is not None and (entry := cached("media_analysis")):
+        media_hash, failure_hash = feedback._instagram_media_hashes(media)
+        media_result = feedback._cached_media_fact(entry, media_hash, failure_hash=failure_hash)
+    media_observations = media_result.get("evidence") if media_result and media_result.get("qualifies") else None
+    if summary is None and comparison is None and media_observations is None:
+        return None
+
+    def signals(status: str) -> list[dict]:
+        # Do not fingerprint live readings or embed cached metric numbers in
+        # the key. Track only which signals the Analyze result flagged.
+        return sorted(({"metric": row["metric"], "status": status} for row in rows
+                       if row.get("status") == status and row.get("metric")), key=lambda row: row["metric"])
+
+    return {
+        "summary_sections": summary.model_dump() if summary else None,
+        "stands_out": signals("above"),
+        "weaker": signals("below"),
+        "comparison_feedback": comparison.model_dump() if comparison else None,
+        "media_analysis": media_observations,
+    }
+
+
+def refresh_account_insight(
+    user_id: str, platform: str, items: list[dict] | None = None, comments_by_post: dict | None = None
+) -> None:
     try:
-        account_insights = build_account_insights(items)
-        next_post_suggestion(
-            user_id,
-            _internal_posts(items, account_insights["performance_posts"]),
-            comments_by_tracking,
-            account_context=get_account_context(user_id),
+        if platform == "instagram":
+            if items is None:
+                account = get_instagram_repository().get_connection(user_id)
+                if account is None:
+                    return
+                items, comments_by_post = load_tracked_items(user_id, account=account, include_comments=True)
+            posts = instagram_insight_posts(items)
+            media_by_id = {item["tracking"].id: item.get("media") for item in items}
+        else:
+            from backend.storage.tiktok_repository import get_tiktok_repository
+
+            posts = tiktok_insight_posts(get_tiktok_repository().tracked_posts(user_id) if items is None else items)
+            media_by_id = {}
+        repository = get_content_repository()
+        build_account_insight(
+            user_id, platform, posts, repository=repository, generate=True,
+            account_context=get_account_context(user_id), comments_by_post=comments_by_post,
+            analysis_for=lambda post: _saved_analysis(repository, user_id, platform, post,
+                                                       media_by_id.get(post["tracked_post_id"])),
         )
     except Exception as exc:  # pragma: no cover - provider-specific logging path
-        LOGGER.warning("suggestion_refresh_failed user_id=%s error_type=%s", user_id, type(exc).__name__)
+        LOGGER.warning("account_insight_refresh_failed user_id=%s platform=%s error_type=%s",
+                       user_id, platform, type(exc).__name__)

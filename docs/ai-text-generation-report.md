@@ -43,15 +43,28 @@ or provider IDs. Analyze may still display up to 20 privacy-safe raw comment ite
 `timestamp`) without author information. Without consent, its state is `consent_required` and raw items
 remain available where comment access is enabled.
 
-## Next-post suggestion
+## Account Insight
 
-`next_post_suggestion` uses only mature posts with usable rate signals, selects the largest same-format
-group, and passes at most three distinct top and two distinct bottom posts. The input contains bounded,
-untrusted captions, caption length, relative rate signals, optional video watch-time buckets, and clustered
-non-owner comment themes. Each theme includes a label, count, and a small number of representative texts;
-raw comment lists, usernames, and provider IDs are not passed. Example themes include `asking_how`,
-`guessing_the_method`, `praise`, and `asking_next_video`. It requests a concise, uncertain optional
-experiment; the prompt forbids values, causation, engagement bait, niche assumptions, and posting-time advice.
+Instagram and TikTok require AI consent and at least six mature posts of the same format with usable
+metrics. The service averages per-signal percentiles and picks the best and two weakest posts. A
+challenger must beat an existing selection by at least five percentile points in the relevant direction.
+If the best post is no longer tracked or its group is no longer eligible, the service selects a new group.
+
+Each platform has a separate `account_insight:<platform>` cache that stores the selection and validated
+text. The input hash contains only the platform, best ID, sorted weakest IDs, fingerprints of the selected
+posts' saved Analyze summaries and stronger/weaker signals (or `"none"`), the account-context hash, and
+`INSIGHT_VERSION`. Live counts, captions and comment themes do not invalidate the text on their own.
+The response always uses the latest thumbnails and headline metric.
+
+The prompt receives the selected posts' metrics, captions, saved Analyze output, and bounded, anonymized
+comment themes when available. Missing Analyze output is marked `analysis_available=false`; Insight never
+runs media analysis. The model returns JSON with strengths, weaknesses that contrast with the best post,
+and a recipe that changes at most two variables. Invalid JSON or schema output gets one retry. If
+generation still fails, the previous text stays visible as `ready`; without previous text, the status
+is `none`. An unchanged input hash does not call the model again.
+
+Clients receive `insight` and `insight_status`. `next_post_suggestion` remains available to old clients,
+and the legacy `reflection:latest-post` cache remains readable during rollout.
 
 ## Reliability and audit
 

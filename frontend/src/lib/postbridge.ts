@@ -12,6 +12,8 @@ import type {
   ComparisonBasis,
   Connection,
   Highlight,
+  InsightFields,
+  InsightPost,
   InsightSnapshot,
   MediaAsset,
   MetricKey,
@@ -30,6 +32,7 @@ import type {
   TikTokAnalysisRow,
   TikTokMetricKey,
   TikTokPostAnalysis,
+  TikTokTrackedList,
   TikTokTrackedPost,
   TrackingRecord,
   TrackedPost,
@@ -46,6 +49,8 @@ export type {
   ComparisonBasis,
   Connection,
   Highlight,
+  InsightFields,
+  InsightPost,
   InsightSnapshot,
   MediaAsset,
   MetricKey,
@@ -64,6 +69,7 @@ export type {
   TikTokAnalysisRow,
   TikTokMetricKey,
   TikTokPostAnalysis,
+  TikTokTrackedList,
   TikTokTrackedPost,
   TrackingRecord,
   TrackedPost,
@@ -170,7 +176,7 @@ export const getTikTokMedia = (session: Session) =>
     }>;
   }>(session, "/api/tiktok/media");
 export const getTikTokTrackedPosts = (session: Session) =>
-  authRequest<{ items: TikTokTrackedPost[] }>(session, "/api/tiktok/tracked");
+  authRequest<TikTokTrackedList>(session, "/api/tiktok/tracked");
 export const trackTikTokPost = (session: Session, videoId: string) =>
   authRequest<TikTokTrackedPost>(session, "/api/tiktok/tracked", {
     method: "POST",

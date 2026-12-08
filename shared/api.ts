@@ -192,10 +192,27 @@ export type Highlight = {
   metric: "reach" | "engagement_rate";
   value: number;
 };
-export type AccountInsights = {
-  highlights: Highlight[];
+export type InsightStatus = "ready" | "pending" | "none" | "consent_required";
+export type InsightPost = {
+  tracked_post_id: string;
+  thumbnail_url: string | null;
+  published_at: string | null;
+};
+export type InsightFields = {
+  insight?: {
+    best_post: InsightPost & { headline_metric: { label: string; value: number | null } };
+    weakest_posts: InsightPost[];
+    strengths: string[];
+    weaknesses: string[];
+    next_post_plan: string[];
+  } | null;
+  insight_status?: InsightStatus;
   next_post_suggestion?: string | null;
-  next_post_suggestion_status?: "ready" | "pending" | "none" | "consent_required";
+  next_post_suggestion_status?: InsightStatus;
+};
+export type TikTokTrackedList = { items: TikTokTrackedPost[] } & InsightFields;
+export type AccountInsights = InsightFields & {
+  highlights: Highlight[];
   performance_posts: PerformancePost[];
   needs_refresh_after_hours: number;
   sync_status: "ok" | "failed" | "reconnect_required";
