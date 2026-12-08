@@ -22,7 +22,7 @@ it("renders the structured Insight and opens the best post", async () => {
   const onOpen = jest.fn();
   const view = await render(<TikTokInsightsScreen accessToken="token" onOpen={onOpen} onPlatformChange={jest.fn()} />);
   expect(await view.findByText("Insight")).toBeTruthy();
-  for (const heading of ["Best post", "Why it worked", "What held back weaker posts", "Next post recipe"]) {
+  for (const heading of ["Outstanding post", "Need improvement", "Next post recipe"]) {
     expect(view.getByText(heading)).toBeTruthy();
   }
   expect(view.queryByText("Old suggestion")).toBeNull();

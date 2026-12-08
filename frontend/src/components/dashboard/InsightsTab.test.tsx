@@ -40,7 +40,7 @@ it("renders a structured Instagram Insight instead of legacy copy", async () => 
   const onOpen = vi.fn();
   render(<InsightsTab session={session} onOpen={onOpen} />);
   expect(await screen.findByRole("heading", { name: "Insight" })).toBeInTheDocument();
-  for (const name of ["Best post", "Why it worked", "What held back weaker posts", "Next post recipe"]) {
+  for (const name of ["Outstanding post", "Need improvement", "Next post recipe"]) {
     expect(screen.getByRole("heading", { name })).toBeInTheDocument();
   }
   expect(screen.queryByText("Legacy copy")).not.toBeInTheDocument();

@@ -12,9 +12,9 @@ export function InsightCard({ data, onOpen, onConsent }: {
   const status = data?.insight_status ?? data?.next_post_suggestion_status;
   if (!insight && !legacy && status !== "pending" && status !== "consent_required") return null;
 
-  const thumbnail = (post: InsightPost, label: string, large = false) => (
+  const thumbnail = (post: InsightPost, label: string) => (
     <Pressable key={post.tracked_post_id} accessibilityRole="button" accessibilityLabel={label}
-      onPress={() => onOpen(post.tracked_post_id)} style={[styles.thumbnail, large && styles.bestThumbnail]}>
+      onPress={() => onOpen(post.tracked_post_id)} style={styles.thumbnail}>
       {post.thumbnail_url ? <Image source={{ uri: post.thumbnail_url }} style={styles.image} /> : null}
     </Pressable>
   );
@@ -34,18 +34,19 @@ export function InsightCard({ data, onOpen, onConsent }: {
       <Text accessibilityRole="header" style={styles.title}>Insight</Text>
       {insight ? (
         <>
-          {thumbnail(insight.best_post, "Open best post", true)}
           <View>
-            <Text accessibilityRole="header" style={styles.section}>Best post</Text>
-            <Text style={styles.title}>{value}</Text>
-            <Text style={styles.muted}>{metric?.label}</Text>
-          </View>
-          <View>
-            <Text accessibilityRole="header" style={styles.section}>Why it worked</Text>
+            <Text accessibilityRole="header" style={styles.section}>Outstanding post</Text>
+            <View style={styles.thumbnails}>
+              {thumbnail(insight.best_post, "Open best post")}
+              <View style={styles.metricBox}>
+                <Text style={styles.metricValue}>{value}</Text>
+                <Text style={styles.muted}>{metric?.label}</Text>
+              </View>
+            </View>
             {bullets(insight.strengths)}
           </View>
           <View>
-            <Text accessibilityRole="header" style={styles.section}>What held back weaker posts</Text>
+            <Text accessibilityRole="header" style={styles.section}>Need improvement</Text>
             <View style={styles.thumbnails}>
               {insight.weakest_posts.map((post, index) => thumbnail(post, `Open weaker post ${index + 1}`))}
             </View>
@@ -79,9 +80,10 @@ const styles = StyleSheet.create({
   body: { color: colors.ink, lineHeight: 21 },
   muted: { color: colors.muted, fontSize: 13 },
   thumbnail: { width: 48, height: 48, borderRadius: 10, backgroundColor: colors.lineStrong, overflow: "hidden" },
-  bestThumbnail: { width: 104, height: 120 },
   image: { width: "100%", height: "100%" },
-  thumbnails: { flexDirection: "row", gap: 8, marginVertical: 6 },
+  thumbnails: { flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 6 },
+  metricBox: { marginLeft: 4 },
+  metricValue: { color: colors.ink, fontSize: 18, fontWeight: "900" },
   bullet: { flexDirection: "row", gap: 8, marginTop: 2 },
   bulletText: { flex: 1 },
   consent: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },

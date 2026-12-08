@@ -266,22 +266,22 @@ function InsightCard({ data, onOpen, onConsent }: {
     <Card>
       <h2 className="text-xl font-black">Insight</h2>
       {insight ? (
-        <div className="mt-4 grid gap-5 sm:grid-cols-[144px_minmax(0,1fr)]">
-          <div className="space-y-2">
-            <h3 className="text-sm font-black">Best post</h3>
-            {thumbnail(insight.best_post, "Open best post", "h-32 w-28")}
-            <p className="text-xl font-black">{insight.best_post.headline_metric.label === "Engagement"
-              ? formatRate(insight.best_post.headline_metric.value) : formatNumber(insight.best_post.headline_metric.value)}</p>
-            <p className="text-xs text-muted">{insight.best_post.headline_metric.label}</p>
-          </div>
-          <div className="space-y-4">
-            {bullets("Why it worked", insight.strengths)}
-            {bullets("What held back weaker posts", insight.weaknesses, (
-              <div className="mt-2 flex gap-2">{insight.weakest_posts.map((post, index) =>
-                thumbnail(post, `Open weaker post ${index + 1}`, "h-12 w-12"))}</div>
-            ))}
-            {bullets("Next post recipe", insight.next_post_plan)}
-          </div>
+        <div className="mt-4 space-y-4">
+          {bullets("Outstanding post", insight.strengths, (
+            <div className="mt-2 flex items-center gap-3">
+              {thumbnail(insight.best_post, "Open best post", "h-12 w-12")}
+              <div>
+                <p className="text-lg font-black leading-5">{insight.best_post.headline_metric.label === "Engagement"
+                  ? formatRate(insight.best_post.headline_metric.value) : formatNumber(insight.best_post.headline_metric.value)}</p>
+                <p className="text-xs text-muted">{insight.best_post.headline_metric.label}</p>
+              </div>
+            </div>
+          ))}
+          {bullets("Need improvement", insight.weaknesses, (
+            <div className="mt-2 flex gap-2">{insight.weakest_posts.map((post, index) =>
+              thumbnail(post, `Open weaker post ${index + 1}`, "h-12 w-12"))}</div>
+          ))}
+          {bullets("Next post recipe", insight.next_post_plan)}
         </div>
       ) : legacy ? (
         <p className="mt-3 text-[15px] leading-5">{legacy}</p>
