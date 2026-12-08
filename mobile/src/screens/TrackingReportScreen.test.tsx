@@ -28,6 +28,8 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+  jest.mocked(getTrackedPost).mockReset();
+  jest.mocked(refreshTrackedPost).mockReset();
   jest.clearAllMocks();
 });
 
@@ -95,6 +97,13 @@ function tikTokPost(summary: string): TikTokTrackedPost {
     },
   };
 }
+
+const missingComparison = postWithUnavailableComparison(null, "lifetime", {
+  comparable: true,
+  comparable_count: 8,
+  summary_status: "ready",
+  comparison_feedback_status: "pending",
+});
 
 describe("TrackingReportScreen", () => {
   it.each(["Instagram", "TikTok"] as const)(
@@ -225,6 +234,7 @@ describe("TrackingReportScreen", () => {
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
     expect(await view.findByText("Mixed")).toBeTruthy();
+    expect(refreshTrackedPost).not.toHaveBeenCalled();
     for (const label of [
       "Summary",
       "How this post compares",
@@ -244,15 +254,95 @@ describe("TrackingReportScreen", () => {
     }
   });
 
-  it("shows the loading animation on first open while the summary is pending", async () => {
-    const post = postWithUnavailableComparison("too_early", "same_age", { summary_status: "pending" });
+  it("opens a ready summary without comparison feedback without refreshing", async () => {
+    const post = postWithUnavailableComparison("too_few_posts", "lifetime", { summary_status: "ready" });
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+
+    expect(await view.findByText("A tracked post")).toBeTruthy();
+    expect(refreshTrackedPost).not.toHaveBeenCalled();
+  });
+
+  it("polls a pending summary without refreshing, even if comparison becomes pending later", async () => {
+    jest.useFakeTimers();
+    const post = postWithUnavailableComparison("too_early", "same_age", {
+      summary_status: "pending",
+      comparison_feedback_status: "pending",
+    });
+    jest.mocked(getTrackedPost).mockResolvedValueOnce(post).mockResolvedValueOnce(missingComparison);
 
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
 
     expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
     expect(view.queryByText("A tracked post")).toBeNull();
     expect(view.queryByText("Summary")).toBeNull();
+    expect(refreshTrackedPost).not.toHaveBeenCalled();
+    await act(() => jest.advanceTimersByTimeAsync(5_000));
+    expect(getTrackedPost).toHaveBeenCalledTimes(2);
+    expect(refreshTrackedPost).not.toHaveBeenCalled();
+  });
+
+  it("refreshes an initially pending comparison once and starts polling after the POST returns", async () => {
+    jest.useFakeTimers();
+    const ready = postWithUnavailableComparison(null, "lifetime", {
+      comparable: true,
+      summary_status: "ready",
+      comparison_feedback_status: "ready",
+    });
+    jest
+      .mocked(getTrackedPost)
+      .mockResolvedValueOnce(missingComparison)
+      .mockResolvedValueOnce(missingComparison)
+      .mockResolvedValueOnce(ready);
+    let finishRefresh: (post: TrackedPost) => void = () => {};
+    jest.mocked(refreshTrackedPost).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        }),
+    );
+
+    const view = await render(<TrackingReportScreen accessToken="token" initial={missingComparison} />);
+
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
+    expect(refreshTrackedPost).toHaveBeenCalledWith("token", "tracked-post");
+    await act(() => jest.advanceTimersByTimeAsync(10_000));
+    expect(getTrackedPost).toHaveBeenCalledTimes(1);
+    await act(async () => finishRefresh(missingComparison));
+    await act(() => jest.advanceTimersByTimeAsync(4_999));
+    expect(getTrackedPost).toHaveBeenCalledTimes(1);
+    await act(() => jest.advanceTimersByTimeAsync(1));
+    expect(getTrackedPost).toHaveBeenCalledTimes(2);
+    expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
+    await act(() => jest.advanceTimersByTimeAsync(5_000));
+    expect(getTrackedPost).toHaveBeenCalledTimes(3);
+    expect(view.getByText("A tracked post")).toBeTruthy();
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["timeout", "Analysis timed out after 5 minutes."],
+    ["POST failure", "Could not start comparison."],
+  ])("offers Retry after a comparison %s and refreshes once more", async (failure, message) => {
+    jest.useFakeTimers();
+    jest.mocked(getTrackedPost).mockResolvedValue(missingComparison);
+    const refresh = jest.mocked(refreshTrackedPost);
+    if (failure === "timeout") refresh.mockResolvedValueOnce(missingComparison);
+    else refresh.mockRejectedValueOnce(new Error(message));
+    refresh.mockResolvedValueOnce(missingComparison);
+
+    const view = await render(<TrackingReportScreen accessToken="token" initial={missingComparison} />);
+    if (failure === "timeout") await act(() => jest.advanceTimersByTimeAsync(5 * 60_000));
+
+    expect(view.getByRole("alert")).toHaveTextContent(message);
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
+    const previousReads = jest.mocked(getTrackedPost).mock.calls.length;
+    await fireEvent.press(view.getByRole("button", { name: "Retry" }));
+    expect(getTrackedPost).toHaveBeenCalledTimes(previousReads + 1);
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(2);
+    expect(view.queryByRole("alert")).toBeNull();
+    await act(() => jest.advanceTimersByTimeAsync(10_000));
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(2);
   });
 
   it("shows TikTok's unlabelled backend summary as original text", async () => {
