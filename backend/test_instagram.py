@@ -630,6 +630,74 @@ class _CacheContent:
     def get_text_cache(self, user_id, cache_key):
         return self.caches.get((user_id, cache_key))
 
+    def get_text_caches(self, user_id, cache_keys):
+        return {key: self.caches[user_id, key] for key in cache_keys if (user_id, key) in self.caches}
+
+
+def test_tracked_detail_counts_ready_mature_peers_and_unlocks_at_six(monkeypatch):
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(instagram_api, "datetime", FixedDateTime)
+    items = [_api_item(str(index), now, views=100 + index) for index in range(9)]
+    for index, item in enumerate(items):
+        item["media"].media_type = "VIDEO" if index % 2 else "REELS"
+    items[6]["media"].published_at = now - timedelta(hours=24)
+    items[7]["media"].media_type = "CAROUSEL_ALBUM"
+    items[8]["media"].media_type = "IMAGE"
+
+    summary = instagram_feedback.InstagramSummarySections(
+        verdict="Stored summary.",
+        insights=[
+            {"fact_id": "post_metrics", "observation": "Views were recorded.", "meaning": "Views measure plays."}
+        ],
+        worked=[{"fact_id": "post_metrics", "statement": "The post recorded interactions."}],
+        improve=[{"fact_id": "post_metrics", "statement": "Show the result early."}],
+        next_test="Compare the next opening using views.",
+        post_type="unknown",
+    )
+    user = AuthenticatedUser(id="user-1", email="user@example.test", token_hash="hash")
+    content = _CacheContent(
+        {
+            (user.id, f"summary:{item['tracking'].id}"): SimpleNamespace(
+                text=summary.model_dump_json(),
+                prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION,
+                provider="template",
+                model_name=instagram_feedback.CONSENTED_TEMPLATE_MODEL,
+                facts_json=[{"id": "snapshot_identity", "evidence": {"snapshot_ids": [item["latest"].id]}}],
+            )
+            for item in items
+        }
+    )
+    account = SimpleNamespace(instagram_user_id="ig-1", scopes=[], session_sync_error=None)
+    monkeypatch.setattr(instagram_api, "stored_connection", lambda _: account)
+    monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
+    monkeypatch.setattr(instagram_api, "load_tracked_items", lambda *args, **kwargs: (items, {}))
+
+    responses = [instagram_api.tracked_detail(item["tracking"].id, user)["analysis"] for item in items]
+    assert all(response["summary_status"] == "ready" for response in responses)
+    assert responses[0]["comparable_count"] == 5
+    assert responses[0]["required_comparable_posts"] == 6
+    assert responses[0]["comparable"] is False
+    assert responses[0]["not_comparable_reason"] == "too_few_posts"
+
+    now += timedelta(microseconds=1)
+    unlocked = instagram_api.tracked_detail("tracked-0", user)["analysis"]
+    assert unlocked["comparable_count"] == 6
+    assert unlocked["comparable"] is True
+    assert unlocked["not_comparable_reason"] is None
+
+    content.caches[user.id, "summary:tracked-6"].facts_json[0]["evidence"]["snapshot_ids"] = ["stale"]
+    pending_peer = instagram_api.tracked_detail("tracked-6", user)["analysis"]
+    assert pending_peer["summary_status"] == "pending"
+    locked = instagram_api.tracked_detail("tracked-0", user)["analysis"]
+    assert locked["comparable_count"] == 5
+    assert locked["comparable"] is False
+
 
 def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_downloads(monkeypatch):
     now = datetime.now(UTC)

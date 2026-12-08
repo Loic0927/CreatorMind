@@ -368,6 +368,37 @@ def test_tiktok_list_returns_saved_metrics_before_provider_refresh(monkeypatch, 
     assert tiktok_environment.get_tracked_post("user-1", post["id"])["views"] == 60
 
 
+@pytest.mark.parametrize("age_minutes, expected_rank", [(0, None), (1439, None), (1440, 1), (1441, 1)])
+def test_tiktok_tracked_list_views_rank_requires_24_hours_and_six_posts(
+    monkeypatch, tiktok_environment, age_minutes, expected_rank
+):
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(tiktok_api, "datetime", FixedDateTime)
+    selected = {"id": "selected", "create_time": int((now - timedelta(minutes=age_minutes)).timestamp())}
+    tiktok_environment.track_post("user-1", {**selected, "view_count": 100, "like_count": 1})
+    mature_time = int((now - timedelta(hours=25)).timestamp())
+    for index in range(1, 6):
+        tiktok_environment.track_post(
+            "user-1", {"id": f"peer-{index}", "create_time": mature_time, "view_count": index, "like_count": 20}
+        )
+    tiktok_environment.track_post("user-1", {"id": "no-date", "view_count": 1000})
+    tiktok_environment.track_post("user-1", {"id": "no-views", "create_time": mature_time})
+
+    result = tiktok_api.tracked_posts(user=SimpleNamespace(id="user-1"))
+    ranks = {post["video_id"]: post["rank"] for post in result["items"]}
+
+    assert ranks["selected"] == expected_rank
+    assert ranks["no-date"] is None
+    assert ranks["no-views"] is None
+    assert [ranks[f"peer-{index}"] for index in range(1, 6)] == ([6, 5, 4, 3, 2] if expected_rank else [None] * 5)
+
+
 @pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])
 def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics):
     selected = {"id": "selected", **metrics}

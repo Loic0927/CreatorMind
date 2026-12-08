@@ -15,9 +15,8 @@ import { colors } from "../theme/colors";
 import { FeedbackBlock, PostSummarySections } from "../components/PostSummarySections";
 import {
   comparisonUnavailableMessage,
-  feedbackPollDelay,
-  scheduleFeedbackRefresh,
   summaryWaitingMessage,
+  useAnalysisReport,
   verdictLabels,
 } from "../lib/instagram-report";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
@@ -79,51 +78,51 @@ function InstagramTrackingReport({
   onBack?: () => void;
   onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
-  const [post, setPost] = useState<TrackedPost | null>(initial ?? null);
+  const [postId, setPostId] = useState(initial?.tracking.id);
   const [posts, setPosts] = useState<TrackedPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [error, setError] = useState("");
-  const postId = post?.tracking.id;
-  const load = useCallback(
-    () =>
-      (postId
-        ? getTrackedPost(accessToken, postId).then(setPost)
-        : getTrackedPosts(accessToken).then(({ items }) => setPosts(items))
-      )
-        .then(() => setError(""))
-        .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load this post."))
-        .finally(() => setLoading(false)),
-    [postId, accessToken],
-  );
+  const load = useCallback((id: string) => getTrackedPost(accessToken, id), [accessToken]);
+  const refresh = useCallback((id: string) => refreshTrackedPost(accessToken, id), [accessToken]);
+  const showConsentError = useCallback((reason: unknown) => {
+    if (reason instanceof ApiError && reason.code === "consent_required") setConsentModalVisible(true);
+  }, []);
+  const report = useAnalysisReport(postId, load, refresh, showConsentError);
+  const { post, cooldown } = report;
+  const reason = report.error?.reason;
+  const needsConsent = reason instanceof ApiError && reason.code === "consent_required";
+
   useEffect(() => {
-    void load();
-  }, [load]);
-  const refreshMetrics = async () => {
-    if (!post || cooldown) return;
-    setRefreshing(true);
-    setError("");
-    try {
-      setPost(await refreshTrackedPost(accessToken, post.tracking.id));
-      setCooldown(true);
-      setTimeout(() => setCooldown(false), 60000);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.code === "consent_required") setConsentModalVisible(true);
-      else setError(reason instanceof Error ? reason.message : "Could not refresh this post.");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+    if (postId) return;
+    let active = true;
+    void getTrackedPosts(accessToken)
+      .then(({ items }) => {
+        if (active) {
+          setPosts(items);
+          setError("");
+        }
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load Instagram posts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken, postId]);
+
   const acceptConsent = async () => {
     setSavingConsent(true);
+    setError("");
     try {
       await grantAIProcessingConsent(accessToken);
       setConsentModalVisible(false);
-      await refreshMetrics();
+      report.refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save AI processing consent.");
     } finally {
@@ -131,29 +130,21 @@ function InstagramTrackingReport({
     }
   };
   const goBack = () => {
-    setPost(null);
+    setPostId(undefined);
+    setConsentModalVisible(false);
+    setError("");
     setLoading(true);
     onBack?.();
   };
   const analysis = post?.analysis;
   const summary = analysis?.summary_sections;
   const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
-  const pollDelay = feedbackPollDelay(analysis);
-  useEffect(() => {
-    if (!postId || pollDelay === null || refreshing) return;
-    return scheduleFeedbackRefresh(
-      pollDelay,
-      () => getTrackedPost(accessToken, postId),
-      setPost,
-      (updated) => feedbackPollDelay(updated.analysis),
-      60,
-    );
-  }, [accessToken, pollDelay, postId, refreshing]);
 
-  if (!post)
+  if (!postId)
     return (
       <ScrollView contentContainerStyle={styles.content}>
         <PlatformNavigator value="Instagram" onChange={onPlatformChange} />
+        {error ? <Text style={styles.error}>{error}</Text> : null}
         {loading ? (
           <View style={styles.loadingCard}>
             <LoadingAnimation label="Loading tracked posts…" />
@@ -173,10 +164,7 @@ function InstagramTrackingReport({
                 { label: "Reach", value: count(item.latest?.reach) },
                 { label: "Engagement", value: rate(item.latest?.engagement_rate) },
               ],
-              onPress: () => {
-                setPost(item);
-                setLoading(true);
-              },
+              onPress: () => setPostId(item.tracking.id),
             }))}
           />
         )}
@@ -193,7 +181,20 @@ function InstagramTrackingReport({
           <Text style={styles.title}>Analyze</Text>
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
-        {loading ? (
+        {report.error ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {reason instanceof Error ? reason.message : "Could not load this analysis."}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={needsConsent ? () => setConsentModalVisible(true) : report.retry}
+              style={styles.textButton}
+            >
+              <Text style={styles.link}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : !post ? (
           <LoadingAnimation label="Analyzing your post" />
         ) : (
           <>
@@ -212,10 +213,8 @@ function InstagramTrackingReport({
                     {new Date(post.media.published_at).toLocaleDateString()} · {analysis?.media_format ?? "Post"} ·{" "}
                     {analysis?.age_days ?? 0} days
                   </Text>
-                  <Pressable disabled={refreshing || cooldown} onPress={refreshMetrics} style={styles.textButton}>
-                    <Text style={styles.link}>
-                      {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh metrics"}
-                    </Text>
+                  <Pressable disabled={cooldown} onPress={report.refresh} style={styles.textButton}>
+                    <Text style={styles.link}>{cooldown ? "Refreshed" : "Refresh metrics"}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -225,30 +224,16 @@ function InstagramTrackingReport({
                 <Headline label="Engagement rate" value={rate(post.latest?.engagement_rate)} />
               </View>
             </View>
-            {analysis &&
-            (summary || analysis.summary_status === "waiting_24h" || analysis.summary_status === "pending") ? (
+            {analysis && (summary || analysis.summary_status === "waiting_24h") ? (
               <Card title="Summary">
                 {summary ? (
-                  <PostSummarySections
-                    summary={summary}
-                    pendingLabel={
-                      analysis.summary_status === "pending"
-                        ? analysis.media_format === "Reel"
-                          ? "Analyzing video content…"
-                          : "Analyzing post content…"
-                        : undefined
-                    }
-                  />
+                  <PostSummarySections summary={summary} />
                 ) : (
-                  <Text style={styles.muted}>
-                    {analysis.summary_status === "waiting_24h"
-                      ? summaryWaitingMessage(analysis.summary_available_at)
-                      : "Your summary is being prepared."}
-                  </Text>
+                  <Text style={styles.muted}>{summaryWaitingMessage(analysis.summary_available_at)}</Text>
                 )}
               </Card>
             ) : null}
-            {analysis?.comparable ? (
+            {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
               <>
                 <View style={styles.findings}>
                   <Finding
@@ -265,11 +250,11 @@ function InstagramTrackingReport({
                   ))}
                 </Card>
               </>
-            ) : (
+            ) : !analysis?.comparable ? (
               <View style={styles.card}>
                 <Text style={styles.muted}>{comparisonUnavailableMessage(analysis)}</Text>
               </View>
-            )}
+            ) : null}
             {analysis?.comparable ? (
               <Card title="How this post compares" badge={comparison ? verdictLabels[comparison.verdict] : undefined}>
                 {comparison ? (
@@ -289,9 +274,11 @@ function InstagramTrackingReport({
                   </>
                 ) : (
                   <Text style={styles.muted}>
-                    {analysis.summary_status === "ready"
-                      ? "Your comparison is being prepared."
-                      : "This comparison will appear after the summary is ready."}
+                    {analysis.summary_status !== "ready"
+                      ? "This comparison will appear after the summary is ready."
+                      : analysis.comparison_feedback_status === "pending"
+                        ? "Your comparison is being prepared."
+                        : "There isn’t enough shared metric data to show a comparison yet."}
                   </Text>
                 )}
               </Card>

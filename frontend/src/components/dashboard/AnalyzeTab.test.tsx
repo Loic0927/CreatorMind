@@ -1,7 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnalyzeTab } from "./AnalyzeTab";
-import { getTikTokTrackedPosts, getTrackedPost, getTrackedPosts, type TrackedPost } from "@/lib/postbridge";
+import {
+  getTikTokTrackedPosts,
+  getTrackedPost,
+  getTrackedPosts,
+  refreshTrackedPost,
+  type TrackedPost,
+} from "@/lib/postbridge";
 
 vi.mock("@/lib/postbridge", () => ({
   ApiError: class ApiError extends Error {},
@@ -49,6 +55,7 @@ function postWithUnavailableComparison(
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -85,8 +92,8 @@ describe("AnalyzeTab", () => {
       "too_few_posts",
       "lifetime",
       "Reel",
-      2,
-      "Comparison unlocks once you have at least 6 other analyzed Reels to compare against. You have 2 so far — track 4 more.",
+      5,
+      "Comparison unlocks once you have at least 6 other analyzed Reels to compare against. You have 5 so far — track 1 more.",
     ],
     [null, "lifetime", "Image", 0, "Comparison needs at least 6 other analyzed posts in the same format."],
   ] as const)(
@@ -185,14 +192,85 @@ describe("AnalyzeTab", () => {
     }
   });
 
-  it("keeps the pending summary message unchanged", async () => {
+  it("shows the loading animation on first open while the summary is pending", async () => {
     vi.mocked(getTrackedPost).mockResolvedValueOnce(
       postWithUnavailableComparison("too_early", "same_age", { summary_status: "pending" }),
     );
 
     render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
 
-    expect(await screen.findByText("Your summary is being prepared.")).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: "Analyzing your post" })).toBeInTheDocument();
+    expect(screen.queryByText("A tracked post")).not.toBeInTheDocument();
+    expect(screen.queryByText("Summary")).not.toBeInTheDocument();
+  });
+
+  it("hides the old report on Refresh and waits for both the summary and comparison", async () => {
+    vi.useFakeTimers();
+    const oldPost = postWithUnavailableComparison("too_early", "same_age");
+    const quote =
+      "A step by step guide to planning the whole shoot, with extra notes on locations, lighting and editing";
+    const summary = {
+      verdict: "Updated verdict.",
+      post_type: "unknown" as const,
+      insights: [],
+      worked: [{ fact_id: "media_analysis", statement: `The cover “${quote}” sets up the video.` }],
+      improve: [{ fact_id: "caption_signals", statement: 'Keep the caption "Start here".' }],
+      next_test: "Updated next test.",
+    };
+    const pendingComparison = postWithUnavailableComparison(null, "same_age", {
+      comparable: true,
+      summary_status: "ready",
+      summary_sections: summary,
+      comparison_feedback_status: "pending",
+    });
+    vi.mocked(getTrackedPost)
+      .mockResolvedValueOnce(oldPost)
+      .mockResolvedValueOnce(pendingComparison)
+      .mockResolvedValueOnce({
+        ...pendingComparison,
+        analysis: {
+          ...pendingComparison.analysis!,
+          comparison_feedback_status: "ready",
+          comparison_feedback: {
+            verdict: "mixed",
+            overview: "Updated comparison.",
+            strengths: [],
+            weaknesses: [],
+            audience_reaction: "Updated reaction.",
+            improvements: [],
+            next_test: "Updated comparison test.",
+          },
+        },
+      });
+    vi.mocked(refreshTrackedPost).mockResolvedValueOnce(
+      postWithUnavailableComparison(null, "same_age", {
+        summary_status: "pending",
+        summary_sections: { ...summary, verdict: "Pending fallback." },
+      }),
+    );
+
+    await act(async () => {
+      render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+
+    expect(screen.queryByText("A tracked post")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh metrics" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status").querySelectorAll("img")).toHaveLength(10);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByText("Pending fallback.")).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.queryByText("Updated verdict.")).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    expect(screen.getByText("Updated verdict.")).toBeInTheDocument();
+    expect(screen.getByText("Updated comparison.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByText(/The cover “A step by step guide.*…” sets up the video\./)).toBeInTheDocument();
+    expect(screen.getByText('Keep the caption "Start here".')).toBeInTheDocument();
+    expect(summary.worked[0].statement).toContain(quote);
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
   });
 
   it("starts on the platform the dashboard remembers, so Back from a TikTok post stays on TikTok", async () => {

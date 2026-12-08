@@ -359,8 +359,9 @@ function TikTokInsights({
     if (refreshing) return;
     setRefreshing(post.id);
     try {
-      const updated = await refreshTikTokTrackedPost(session, post.id);
-      setItems((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      await refreshTikTokTrackedPost(session, post.id);
+      const { items: nextItems } = await getTikTokTrackedPosts(session);
+      setItems(nextItems);
       setError("");
     } catch (reason) {
       setError(errorMessage(reason, "Couldn't refresh TikTok metrics."));
@@ -445,11 +446,10 @@ function TikTokInsights({
                 </span>
               ))}
             </div>
-            {sorted.map((post, index) => (
+            {sorted.map((post) => (
               <TikTokPostRow
                 key={post.id}
                 post={post}
-                rank={index + 1}
                 sort={sort}
                 refreshing={refreshing === post.id}
                 onOpen={() => onOpen(`tiktok:${post.id}`)}
@@ -470,19 +470,18 @@ function TikTokInsights({
 
 function TikTokPostRow({
   post,
-  rank,
   sort,
   refreshing,
   onOpen,
   onRefresh,
 }: {
   post: TikTokTrackedPost;
-  rank: number;
   sort: TikTokSortKey;
   refreshing: boolean;
   onOpen: () => void;
   onRefresh: () => void;
 }) {
+  const rank = post.rank ? `#${post.rank}` : "–";
   const cover = post.thumbnail_url ? (
     <img src={post.thumbnail_url} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover" />
   ) : (
@@ -515,7 +514,7 @@ function TikTokPostRow({
         {...rowProps}
         className="grid min-h-[72px] cursor-pointer grid-cols-[32px_minmax(108px,1fr)_72px] items-center gap-3 py-2 lg:hidden"
       >
-        <span className="font-semibold">#{rank}</span>
+        <span className="font-semibold">{rank}</span>
         <span className="flex items-center gap-2">
           {cover}
           {refreshButton}
@@ -526,7 +525,7 @@ function TikTokPostRow({
         {...rowProps}
         className={`hidden min-h-[72px] cursor-pointer ${tikTokDesktopGrid} items-center gap-3 py-2 lg:grid`}
       >
-        <span className="font-semibold">#{rank}</span>
+        <span className="font-semibold">{rank}</span>
         <span className="flex items-center gap-3">
           {cover}
           {refreshButton}

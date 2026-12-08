@@ -1,4 +1,10 @@
-import type { InstagramComparisonFeedback, PostAnalysisView } from "../../../shared/api";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  InstagramComparisonFeedback,
+  PostAnalysisView,
+  TikTokTrackedPost,
+  TrackedPost,
+} from "../../../shared/api";
 
 export const verdictLabels: Record<InstagramComparisonFeedback["verdict"], string> = {
   above_usual: "Above usual",
@@ -9,14 +15,15 @@ export const verdictLabels: Record<InstagramComparisonFeedback["verdict"], strin
 
 export function comparisonUnavailableMessage(analysis?: PostAnalysisView) {
   const required = analysis?.required_comparable_posts ?? 6;
-  const count = Math.max(0, Math.min(analysis?.comparable_count ?? 0, required));
+  const count = analysis?.comparable_count ?? 0;
   const formats = { Reel: "Reels", Image: "Images", Carousel: "Carousels" };
   const format = formats[analysis?.media_format as keyof typeof formats] ?? "posts";
   if (analysis?.not_comparable_reason === "too_few_posts") {
     return `Comparison unlocks once you have at least ${required} other analyzed ${format} to compare against. You have ${count} so far — track ${required - count} more.`;
   }
   if (analysis?.not_comparable_reason === "too_early") {
-    return `This post is ${analysis.age_days} days old, so it's compared with other ${format} at the same age. Comparison needs at least ${required} of them with data from that age — ${count} of ${required} available so far. Check back as more data comes in.`;
+    const available = Math.max(0, Math.min(count, required));
+    return `This post is ${analysis.age_days} days old, so it's compared with other ${format} at the same age. Comparison needs at least ${required} of them with data from that age — ${available} of ${required} available so far. Check back as more data comes in.`;
   }
   return `Comparison needs at least ${required} other analyzed posts in the same format.`;
 }
@@ -31,42 +38,152 @@ export function summaryWaitingMessage(availableAt: string) {
   return `Your summary will be ready 24 hours after this post was published (around ${localTime}).`;
 }
 
-export function feedbackPollDelay(analysis?: PostAnalysisView) {
-  if (analysis?.summary_status === "waiting_24h") {
-    return Math.max(30_000, Date.parse(analysis.summary_available_at) - Date.now());
-  }
-  if (analysis?.summary_status === "pending" || analysis?.comparison_feedback_status === "pending") {
-    return 5_000;
-  }
-  return null;
+export function useAnalysisReport<T extends AnalyzedPost>(
+  id: string | undefined,
+  load: (id: string) => Promise<T>,
+  refreshPost: (id: string) => Promise<T>,
+  onFailure?: (reason: unknown) => void,
+) {
+  const selection = useMemo(() => ({ id, load, refreshPost }), [id, load, refreshPost]);
+  type Request = { selection: typeof selection; refresh: boolean };
+  type Result = { selection: typeof selection; request: Request | undefined } & (
+    { status: "loading" } | { status: "ready"; post: T; cooldownUntil: number } | { status: "error"; reason: unknown }
+  );
+  const [request, setRequest] = useState<Request>();
+  const [result, setResult] = useState<Result>();
+  const [expiredCooldown, setExpiredCooldown] = useState(0);
+  const activeRequest = request?.selection === selection ? request : undefined;
+  const current = result?.selection === selection && result.request === activeRequest ? result : undefined;
+  const cooldownUntil = current?.status === "ready" ? current.cooldownUntil : 0;
+  const cooldown = cooldownUntil > expiredCooldown;
+
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = setTimeout(() => setExpiredCooldown(cooldownUntil), cooldownUntil - Date.now());
+    return () => clearTimeout(timer);
+  }, [cooldown, cooldownUntil]);
+
+  useEffect(() => {
+    const { id, load, refreshPost } = selection;
+    if (!id) return;
+    const scope = { selection, request: activeRequest };
+    let cooldownUntil = 0;
+    return scheduleFeedbackRefresh({
+      request: async () => {
+        if (!activeRequest?.refresh) return load(id);
+        const post = await refreshPost(id);
+        cooldownUntil = Date.now() + 60_000;
+        return post;
+      },
+      poll: () => load(id),
+      onPending: () => setResult({ ...scope, status: "loading" }),
+      onReady: (post) =>
+        setResult({ ...scope, status: "ready", post, cooldownUntil: cooldownUntil > Date.now() ? cooldownUntil : 0 }),
+      onError: (reason) => {
+        setResult({ ...scope, status: "error", reason });
+        onFailure?.(reason);
+      },
+    });
+  }, [activeRequest, onFailure, selection]);
+
+  return {
+    post: current?.status === "ready" ? current.post : null,
+    error: current?.status === "error" ? current : null,
+    cooldown,
+    refresh: () => {
+      if (current && current.status !== "loading" && !cooldown) setRequest({ selection, refresh: true });
+    },
+    retry: () => {
+      if (current?.status === "error") setRequest({ selection, refresh: activeRequest?.refresh ?? false });
+    },
+  };
 }
 
-export function scheduleFeedbackRefresh<T>(
-  delay: number,
-  load: () => Promise<T>,
-  update: (value: T) => void,
-  nextDelay: (value: T) => number | null,
-  maxAttempts = 18,
-) {
-  let attempts = 0;
+type AnalyzedPost = TrackedPost | TikTokTrackedPost;
+
+const pollInterval = 5_000;
+const analysisTimeout = 5 * 60_000;
+
+function scheduleFeedbackRefresh<T extends AnalyzedPost>({
+  request,
+  poll,
+  onPending,
+  onReady,
+  onError,
+}: {
+  request: () => Promise<T>;
+  poll: () => Promise<T>;
+  onPending: () => void;
+  onReady: (post: T) => void;
+  onError: (reason: unknown) => void;
+}) {
   let active = true;
-  const poll = () => {
-    attempts += 1;
-    void load().then(
-      (value) => {
-        if (!active) return;
-        update(value);
-        const interval = nextDelay(value);
-        if (interval !== null && attempts < maxAttempts) timer = setTimeout(poll, interval);
-      },
-      () => {
-        if (active && attempts < maxAttempts) timer = setTimeout(poll, 30_000);
-      },
-    );
-  };
-  let timer = setTimeout(poll, delay);
-  return () => {
+  let nextPoll: ReturnType<typeof setTimeout> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+
+  function stop() {
     active = false;
-    clearTimeout(timer);
-  };
+    clearTimeout(nextPoll);
+    clearTimeout(deadline);
+  }
+
+  function fail(reason: unknown) {
+    if (!active) return;
+    stop();
+    onError(reason);
+  }
+
+  function startDeadline() {
+    deadline = setTimeout(() => fail(new Error("Analysis timed out after 5 minutes.")), analysisTimeout);
+  }
+
+  function check(load: () => Promise<T>) {
+    void Promise.resolve()
+      .then(() => (active ? load() : undefined))
+      .then((post) => {
+        if (!active || !post) return;
+        const analysis = post.analysis;
+        if (
+          !analysis ||
+          analysis.summary_status === "pending" ||
+          ("comparison_feedback_status" in analysis && analysis.comparison_feedback_status === "pending")
+        ) {
+          onPending();
+          nextPoll = setTimeout(() => check(poll), pollInterval);
+          return;
+        }
+
+        clearTimeout(deadline);
+        onReady(post);
+        if (analysis.summary_status === "waiting_24h") {
+          const delay = Math.max(30_000, Date.parse(analysis.summary_available_at) - Date.now());
+          nextPoll = setTimeout(() => {
+            startDeadline();
+            check(poll);
+          }, delay);
+        }
+      })
+      .catch(fail);
+  }
+
+  startDeadline();
+  check(request);
+  return stop;
+}
+
+export function truncateQuotedAnchors(statement: string) {
+  const limit = 80;
+  return statement.replace(
+    /“([^”]+)”|"([^"]+)"|‘([^’]+(?:’\p{L}[^’]*)*)’|(^|[\s(])'([^']+(?:'\p{L}[^']*)*)'(?!\p{L})/gu,
+    (match, curlyDouble, straightDouble, curlySingle, beforeSingle = "", straightSingle) => {
+      const phrase = curlyDouble ?? straightDouble ?? curlySingle ?? straightSingle ?? "";
+      const characters = Array.from(phrase);
+      if (characters.length <= limit) return match;
+
+      const prefix = characters.slice(0, limit).join("");
+      const wordEnd = prefix.search(/\s+\S*$/u);
+      const excerpt = wordEnd >= limit / 2 ? prefix.slice(0, wordEnd) : prefix;
+      return `${beforeSingle}${match[beforeSingle.length]}${excerpt.trimEnd()}…${match.at(-1)}`;
+    },
+  );
 }

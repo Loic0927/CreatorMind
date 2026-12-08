@@ -1,15 +1,18 @@
 import { StyleSheet, Text, View } from "react-native";
 import type { CitedStatement, InstagramSummarySections } from "../../../shared/api";
+import { truncateQuotedAnchors } from "../lib/instagram-report";
 import { colors } from "../theme/colors";
 
 export function FeedbackBlock({
   title,
   value,
   highlighted = false,
+  shortenQuotes = false,
 }: {
   title?: string;
   value: string | CitedStatement[];
   highlighted?: boolean;
+  shortenQuotes?: boolean;
 }) {
   return (
     <View style={[styles.summaryBlock, highlighted && styles.diagnosisBlock]}>
@@ -21,7 +24,9 @@ export function FeedbackBlock({
           {value.map(({ fact_id, statement }) => (
             <View key={`${fact_id}-${statement}`} style={styles.evidenceRow}>
               <Text style={styles.body}>{"\u2022"}</Text>
-              <Text style={[styles.body, styles.evidenceText]}>{statement}</Text>
+              <Text style={[styles.body, styles.evidenceText]}>
+                {shortenQuotes ? truncateQuotedAnchors(statement) : statement}
+              </Text>
             </View>
           ))}
         </View>
@@ -38,21 +43,10 @@ const postTypeLabels = {
   unknown: null,
 } satisfies Record<InstagramSummarySections["post_type"], string | null>;
 
-export function PostSummarySections({
-  summary,
-  pendingLabel,
-}: {
-  summary: InstagramSummarySections;
-  pendingLabel?: string;
-}) {
+export function PostSummarySections({ summary }: { summary: InstagramSummarySections }) {
   const postType = postTypeLabels[summary.post_type];
   return (
     <>
-      {pendingLabel ? (
-        <Text accessibilityLiveRegion="polite" style={styles.muted}>
-          {pendingLabel}
-        </Text>
-      ) : null}
       <View style={[styles.summaryBlock, styles.diagnosisBlock, styles.verdictRow]}>
         <Text style={[styles.body, styles.verdict]}>{summary.verdict}</Text>
         {postType ? <Text style={styles.chip}>{postType}</Text> : null}
@@ -68,10 +62,10 @@ export function PostSummarySections({
       </View>
       <View style={styles.twoColumns}>
         <View style={styles.column}>
-          <FeedbackBlock title="Worked" value={summary.worked} />
+          <FeedbackBlock title="Worked" value={summary.worked} shortenQuotes />
         </View>
         <View style={styles.column}>
-          <FeedbackBlock title="Improve" value={summary.improve} />
+          <FeedbackBlock title="Improve" value={summary.improve} shortenQuotes />
         </View>
       </View>
       <FeedbackBlock title="Next test" value={summary.next_test} />
@@ -80,7 +74,6 @@ export function PostSummarySections({
 }
 
 const styles = StyleSheet.create({
-  muted: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   verdictRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start" },
   verdict: { flexGrow: 1, flexBasis: 180, fontWeight: "700" },
   chip: {

@@ -18,6 +18,7 @@ from uuid import uuid4
 from sqlalchemy import delete
 
 from backend.auth import has_ai_processing_consent
+from backend.services.account_insights import is_post_mature
 from backend.services.gemini import (
     GeminiConfigurationError,
     GeminiGeneration,
@@ -122,11 +123,6 @@ def _structured_payload(raw: str) -> dict[str, Any]:
 
 def _format(media_type: str) -> str:
     return "video" if str(media_type).upper() in {"VIDEO", "REELS"} else str(media_type or "IMAGE").lower()
-
-
-def _mature(media: Any, now: datetime) -> bool:
-    days = 14 if _format(media.media_type) == "video" else 7
-    return now - _aware(media.published_at) >= timedelta(days=days)
 
 
 def _value(snapshot: Any, name: str) -> float | None:
@@ -286,7 +282,7 @@ def build_feedback_facts(
         peer_snaps = list(item.get("snapshots") or [])
         if (
             _format(item["media"].media_type) == _format(media.media_type)
-            and _mature(item["media"], current)
+            and is_post_mature(item["media"].published_at, current)
             and peer_snaps
         ):
             peers.append((item, max(peer_snaps, key=lambda row: _aware(row.captured_at))))

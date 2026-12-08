@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, has_ai_processing_consent, require_user
-from backend.services.account_insights import build_account_insights, build_post_analysis
+from backend.services.account_insights import build_account_insights, build_post_analysis, comparison_peer_items
 from backend.services.comments import audience_comment_state
 from backend.services.insight_refresh import refresh_cached_insights
 from backend.services.instagram import (
@@ -43,6 +43,7 @@ from backend.services.instagram_feedback import (
     InstagramComparisonFeedback,
     InstagramSummarySections,
     SummaryStatus,
+    load_ready_comparison_summaries,
     report_feedback,
 )
 from backend.services.instagram_sync import refresh_one_post, usable_token
@@ -848,9 +849,13 @@ def tracked_detail(tracked_id: str, user: AuthenticatedUser = Depends(require_us
         }
 
     now = datetime.now(UTC)
+    ready_summaries = load_ready_comparison_summaries(content, user_id, all_items, consented, now)
+    peers = comparison_peer_items(
+        selected_for_analysis, [item for item in all_items if item["tracking"].id in ready_summaries], now
+    )
     analysis = build_post_analysis(
         selected_for_analysis,
-        all_items,
+        peers,
         summary=None,
         audience_comments=audience,
         now=now,

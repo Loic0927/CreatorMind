@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TikTokPostTab } from "./TikTokPostTab";
-import { getTikTokTrackedPost } from "@/lib/postbridge";
+import { getTikTokTrackedPost, refreshTikTokTrackedPost, type TikTokTrackedPost } from "@/lib/postbridge";
 
 vi.mock("@/lib/postbridge", () => ({
   getTikTokTrackedPost: vi.fn(),
@@ -12,6 +12,7 @@ const session = { accessToken: "token", expiresAt: "2099-01-01", user: { id: "us
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -32,7 +33,7 @@ describe("TikTokPostTab", () => {
         comparable: false,
         comparable_count: 0,
         summary: "This TikTok is ready for review.",
-        summary_status: "pending",
+        summary_status: "ready",
         summary_sections: {
           verdict: "Sharing was the clearest signal.",
           post_type: "share_driven",
@@ -76,9 +77,59 @@ describe("TikTokPostTab", () => {
     expect(screen.getByText("Sharing was the clearest signal.")).toBeInTheDocument();
     expect(screen.getByText("The format may be easy to pass along.")).toBeInTheDocument();
     expect(screen.getByText("Key insights")).toBeInTheDocument();
-    expect(screen.getByText("Analyzing video content…")).toBeInTheDocument();
+    expect(screen.queryByText("Analyzing video content…")).not.toBeInTheDocument();
     expect(screen.queryByText("Content")).not.toBeInTheDocument();
     expect(screen.getByText(/not comment text/i)).toBeInTheDocument();
+  });
+
+  it("times out a stalled refresh poll and retries the refresh", async () => {
+    vi.useFakeTimers();
+    const analysis: NonNullable<TikTokTrackedPost["analysis"]> = {
+      comparable: false,
+      comparable_count: 0,
+      summary: "Old summary.",
+      summary_status: "ready",
+      stands_out: [],
+      weaker: [],
+      usual_ranges: [],
+      age_days: 4,
+      media_format: "Video",
+      audience_comments: { state: "unavailable", message: "Not available." },
+    };
+    const post: TikTokTrackedPost = {
+      id: "tracked",
+      video_id: "video",
+      caption: "A TikTok post",
+      created_at: "2026-11-20T00:00:00Z",
+      analysis,
+    };
+    vi.mocked(getTikTokTrackedPost)
+      .mockResolvedValueOnce(post)
+      .mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(refreshTikTokTrackedPost)
+      .mockResolvedValueOnce({ ...post, analysis: { ...analysis, summary_status: "pending", summary: "Fallback." } })
+      .mockResolvedValueOnce({ ...post, analysis: { ...analysis, summary: "Fresh summary." } });
+
+    await act(async () => {
+      render(<TikTokPostTab session={session} trackedId="tracked" onBack={() => {}} />);
+    });
+    expect(screen.getByText("Old summary.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+    expect(screen.queryByText("Old summary.")).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(299_999));
+    expect(screen.getByRole("status", { name: "Analyzing your post" })).toBeInTheDocument();
+    expect(screen.queryByText("Fallback.")).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Analysis timed out after 5 minutes.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(screen.getByText("Fresh summary.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(refreshTikTokTrackedPost).toHaveBeenCalledTimes(2);
   });
 
   it("does not show an external Open on TikTok link", async () => {

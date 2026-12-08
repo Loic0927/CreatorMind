@@ -13,7 +13,7 @@ import {
   refreshTrackedPost,
 } from "@/lib/postbridge";
 import { AiConsentDialog } from "@/components/dashboard/AiConsentDialog";
-import { errorMessage, formatNumber, formatRate, metricLabel } from "@/lib/format";
+import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
@@ -21,14 +21,12 @@ import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/A
 import { FeedbackBlock, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import {
   comparisonUnavailableMessage,
-  feedbackPollDelay,
-  scheduleFeedbackRefresh,
   summaryWaitingMessage,
+  useAnalysisReport,
   verdictLabels,
 } from "@/lib/instagram-report";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
-const staleMessage = "Couldn't update, showing earlier data";
 const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong";
 const shortDate = (date: string) =>
   new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -53,94 +51,80 @@ export function AnalyzeTab({
   const [posts, setPosts] = useState<TrackedPost[]>([]);
   const [tikTokPosts, setTikTokPosts] = useState<TikTokTrackedPost[]>([]);
   const [platform, setPlatform] = useState<DashboardPlatform>(initialPlatform);
+  const [routeId, setRouteId] = useState(initialId);
   const [selectedId, setSelectedId] = useState(initialId ?? "");
-  const [post, setPost] = useState<TrackedPost | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(false);
-  const [deleted, setDeleted] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [consentDialogOpen, setConsentDialogOpen] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(
-    async (id: string) => {
-      setLoading(true);
-      setError("");
-      try {
-        setPost(await getTrackedPost(session, id));
-      } catch (reason) {
-        setError(errorMessage(reason, "Couldn't load this post."));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [session],
-  );
+  if (routeId !== initialId) {
+    setRouteId(initialId);
+    setSelectedId(initialId ?? "");
+    setShowComments(false);
+    setConsentDialogOpen(false);
+    setError("");
+    if (!initialId) setLoading(true);
+  }
 
-  const loadPosts = useCallback(
-    () =>
-      Promise.all([getTrackedPosts(session), getTikTokTrackedPosts(session).catch(() => ({ items: [] }))])
-        .then(([instagram, tikTok]) => {
-          setPosts(instagram.items);
-          setTikTokPosts(
-            [...tikTok.items].sort(
-              (left, right) =>
-                new Date(right.published_at ?? right.created_at).getTime() -
-                new Date(left.published_at ?? left.created_at).getTime(),
-            ),
-          );
-        })
-        .catch((reason) => setError(errorMessage(reason, "Couldn't load posts.")))
-        .finally(() => setLoading(false)),
-    [session],
-  );
+  const load = useCallback((id: string) => getTrackedPost(session, id), [session]);
+  const refresh = useCallback((id: string) => refreshTrackedPost(session, id), [session]);
+  const showConsentError = useCallback((reason: unknown) => {
+    if (reason instanceof ApiError && reason.code === "consent_required") setConsentDialogOpen(true);
+  }, []);
+  const report = useAnalysisReport(selectedId, load, refresh, showConsentError);
+  const { post, cooldown } = report;
+  const reason = report.error?.reason;
+  const deleted = reason instanceof ApiError && deletedMediaCodes.includes(reason.code);
+  const needsConsent = reason instanceof ApiError && reason.code === "consent_required";
 
   useEffect(() => {
-    setSelectedId(initialId ?? "");
-    if (initialId) void load(initialId);
-    else void loadPosts();
-  }, [initialId, load, loadPosts]);
+    if (selectedId) return;
+    let active = true;
+    void Promise.all([getTrackedPosts(session), getTikTokTrackedPosts(session).catch(() => ({ items: [] }))])
+      .then(([instagram, tikTok]) => {
+        if (!active) return;
+        setPosts(instagram.items);
+        setTikTokPosts(
+          [...tikTok.items].sort(
+            (left, right) =>
+              new Date(right.published_at ?? right.created_at).getTime() -
+              new Date(left.published_at ?? left.created_at).getTime(),
+          ),
+        );
+        setError("");
+      })
+      .catch((reason) => {
+        if (active) setError(errorMessage(reason, "Couldn't load posts."));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedId, session]);
 
   const choose = (id: string) => {
-    setDeleted(false);
+    setError("");
     setShowComments(false);
     setSelectedId(id);
     onOpen?.(id);
-    void load(id);
   };
 
   const back = () => {
     setSelectedId("");
-    setPost(null);
-    onClear();
+    setConsentDialogOpen(false);
+    setError("");
     setLoading(true);
-    void loadPosts();
+    onClear();
   };
 
   const changePlatform = (nextPlatform: DashboardPlatform) => {
     setPlatform(nextPlatform);
     onPlatformChange?.(nextPlatform);
-    setDeleted(false);
     setShowComments(false);
-  };
-
-  const refreshMetrics = async () => {
-    if (!selectedId || refreshing || cooldown) return;
-    setRefreshing(true);
-    setError("");
-    try {
-      setPost(await refreshTrackedPost(session, selectedId));
-      setCooldown(true);
-      window.setTimeout(() => setCooldown(false), 60_000);
-    } catch (reason) {
-      if (reason instanceof ApiError && deletedMediaCodes.includes(reason.code)) setDeleted(true);
-      else if (reason instanceof ApiError && reason.code === "consent_required") setConsentDialogOpen(true);
-      else setError(errorMessage(reason, staleMessage));
-    } finally {
-      setRefreshing(false);
-    }
   };
 
   const acceptConsent = async () => {
@@ -149,7 +133,7 @@ export function AnalyzeTab({
     try {
       await grantAIProcessingConsent(session);
       setConsentDialogOpen(false);
-      await refreshMetrics();
+      report.refresh();
     } catch (reason) {
       setError(errorMessage(reason, "Could not save AI processing consent."));
     } finally {
@@ -160,17 +144,6 @@ export function AnalyzeTab({
   const analysis = post?.analysis;
   const summary = analysis?.summary_sections;
   const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
-  const pollDelay = feedbackPollDelay(analysis);
-  useEffect(() => {
-    if (!selectedId || pollDelay === null || refreshing || deleted) return;
-    return scheduleFeedbackRefresh(
-      pollDelay,
-      () => getTrackedPost(session, selectedId),
-      setPost,
-      (updated) => feedbackPollDelay(updated.analysis),
-      60,
-    );
-  }, [pollDelay, deleted, refreshing, selectedId, session]);
 
   if (!selectedId) {
     return (
@@ -250,21 +223,24 @@ export function AnalyzeTab({
           Back
         </button>
       </div>
-      {error ? (
-        <p className="mb-3 text-sm text-muted">
-          {error.includes("reconnect") ? "Reconnect Instagram to update." : staleMessage}
-        </p>
-      ) : null}
-      {deleted ? (
+      {error ? <ErrorBanner message={error} /> : null}
+      {report.error ? (
         <Card>
-          <p className="text-lg font-black">This post is deleted</p>
-          <p className="mt-2 text-sm text-muted">This post is no longer available on Instagram.</p>
-          <button onClick={back} className={`mt-5 ${backButton}`}>
-            Back
+          <p role="alert" className="text-sm text-muted">
+            {deleted
+              ? "This post is no longer available on Instagram."
+              : errorMessage(reason, "Couldn't load this analysis.")}
+          </p>
+          <button
+            type="button"
+            onClick={needsConsent ? () => setConsentDialogOpen(true) : report.retry}
+            className={`mt-5 ${backButton}`}
+          >
+            Retry
           </button>
         </Card>
-      ) : loading || !post ? (
-        <LoadingState label="Analyzing your post" />
+      ) : !post ? (
+        <LoadingState label="Analyzing your post" inline />
       ) : (
         <div className="space-y-4">
           <Card>
@@ -285,11 +261,11 @@ export function AnalyzeTab({
                   days
                 </p>
                 <button
-                  onClick={() => void refreshMetrics()}
-                  disabled={refreshing || cooldown}
+                  onClick={report.refresh}
+                  disabled={cooldown}
                   className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 pb-0 text-[13px] font-semibold text-primary disabled:opacity-50"
                 >
-                  {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh metrics"}
+                  {cooldown ? "Refreshed" : "Refresh metrics"}
                 </button>
               </div>
             </div>
@@ -300,41 +276,29 @@ export function AnalyzeTab({
             </div>
           </Card>
 
-          {analysis &&
-          (summary || analysis.summary_status === "waiting_24h" || analysis.summary_status === "pending") ? (
+          {analysis && (summary || analysis.summary_status === "waiting_24h") ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
               {summary ? (
-                <PostSummarySections
-                  summary={summary}
-                  pendingLabel={
-                    analysis.summary_status === "pending"
-                      ? analysis.media_format === "Reel"
-                        ? "Analyzing video content…"
-                        : "Analyzing post content…"
-                      : undefined
-                  }
-                />
+                <PostSummarySections summary={summary} />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-muted">
-                  {analysis.summary_status === "waiting_24h"
-                    ? summaryWaitingMessage(analysis.summary_available_at)
-                    : "Your summary is being prepared."}
+                  {summaryWaitingMessage(analysis.summary_available_at)}
                 </p>
               )}
             </Card>
           ) : null}
 
-          {analysis?.comparable ? (
+          {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
             <>
               <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} />
               <UsualRangeCard rows={analysis.usual_ranges} />
             </>
-          ) : (
+          ) : !analysis?.comparable ? (
             <Card>
               <p className="text-sm text-muted">{comparisonUnavailableMessage(analysis)}</p>
             </Card>
-          )}
+          ) : null}
 
           {analysis?.comparable ? (
             <Card>
@@ -363,9 +327,11 @@ export function AnalyzeTab({
                 </div>
               ) : (
                 <p className="mt-3 text-sm text-muted">
-                  {analysis.summary_status === "ready"
-                    ? "Your comparison is being prepared."
-                    : "This comparison will appear after the summary is ready."}
+                  {analysis.summary_status !== "ready"
+                    ? "This comparison will appear after the summary is ready."
+                    : analysis.comparison_feedback_status === "pending"
+                      ? "Your comparison is being prepared."
+                      : "There isn’t enough shared metric data to show a comparison yet."}
                 </p>
               )}
             </Card>

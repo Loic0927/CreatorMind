@@ -5,12 +5,10 @@ import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
 import { FeedbackBlock, PostSummarySections } from "../components/PostSummarySections";
-import { scheduleFeedbackRefresh } from "../lib/instagram-report";
+import { useAnalysisReport } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
-
-const SUMMARY_POLL_INTERVAL_MS = 5_000;
 
 const labels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -39,65 +37,46 @@ export function TikTokTrackingReport({
   onBack?: () => void;
   onPlatformChange: (platform: DashboardPlatform) => void;
 }) {
-  const [post, setPost] = useState<TikTokTrackedPost | null>(initial ?? null);
+  const [postId, setPostId] = useState(initial?.id);
   const [posts, setPosts] = useState<TikTokTrackedPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(false);
   const [error, setError] = useState("");
-  const postId = post?.id;
-
-  const load = useCallback(
-    () =>
-      (postId
-        ? getTikTokTrackedPost(accessToken, postId).then(setPost)
-        : getTikTokTrackedPosts(accessToken).then(({ items }) => setPosts(items))
-      )
-        .then(() => setError(""))
-        .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load TikTok posts."))
-        .finally(() => setLoading(false)),
-    [accessToken, postId],
-  );
+  const load = useCallback((id: string) => getTikTokTrackedPost(accessToken, id), [accessToken]);
+  const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(accessToken, id), [accessToken]);
+  const report = useAnalysisReport(postId, load, refreshPost);
+  const { post, cooldown } = report;
+  const reason = report.error?.reason;
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  const refresh = async () => {
-    if (!post || refreshing || cooldown) return;
-    setRefreshing(true);
-    setError("");
-    try {
-      setPost(await refreshTikTokTrackedPost(accessToken, post.id));
-      setCooldown(true);
-      setTimeout(() => setCooldown(false), 60_000);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not refresh TikTok metrics.");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+    if (postId) return;
+    let active = true;
+    void getTikTokTrackedPosts(accessToken)
+      .then(({ items }) => {
+        if (active) {
+          setPosts(items);
+          setError("");
+        }
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load TikTok posts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken, postId]);
 
   const goBack = () => {
-    setPost(null);
+    setPostId(undefined);
+    setError("");
     setLoading(true);
     onBack?.();
   };
 
   const analysis = post?.analysis;
-  const summaryPending = analysis?.summary_status === "pending";
-  useEffect(() => {
-    if (!postId || !summaryPending || refreshing) return;
-    return scheduleFeedbackRefresh(
-      SUMMARY_POLL_INTERVAL_MS,
-      () => getTikTokTrackedPost(accessToken, postId),
-      setPost,
-      (updated) => (updated.analysis?.summary_status === "pending" ? SUMMARY_POLL_INTERVAL_MS : null),
-      60,
-    );
-  }, [accessToken, postId, refreshing, summaryPending]);
-
-  if (!post) {
+  if (!postId) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
         <PlatformNavigator value="TikTok" onChange={onPlatformChange} />
@@ -117,10 +96,7 @@ export function TikTokTrackingReport({
                 { label: "Likes", value: count(item.likes) },
                 { label: "Engagement", value: rate(item.engagement_rate) },
               ],
-              onPress: () => {
-                setPost(item);
-                setLoading(true);
-              },
+              onPress: () => setPostId(item.id),
             }))}
           />
         ) : (
@@ -142,8 +118,16 @@ export function TikTokTrackingReport({
         </Pressable>
         <Text style={styles.title}>TikTok</Text>
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      {loading ? (
+      {report.error ? (
+        <Card>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {reason instanceof Error ? reason.message : "Could not load this TikTok analysis."}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={report.retry} style={styles.textButton}>
+            <Text style={styles.link}>Retry</Text>
+          </Pressable>
+        </Card>
+      ) : !post ? (
         <LoadingAnimation label="Analyzing your post" />
       ) : (
         <>
@@ -161,10 +145,8 @@ export function TikTokTrackingReport({
                 <Text style={styles.muted}>
                   {shortDate(post.published_at)} · Video · {analysis?.age_days ?? 0} days
                 </Text>
-                <Pressable disabled={refreshing || cooldown} onPress={() => void refresh()} style={styles.textButton}>
-                  <Text style={styles.link}>
-                    {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh metrics"}
-                  </Text>
+                <Pressable disabled={cooldown} onPress={report.refresh} style={styles.textButton}>
+                  <Text style={styles.link}>{cooldown ? "Refreshed" : "Refresh metrics"}</Text>
                 </Pressable>
               </View>
             </View>
@@ -177,10 +159,7 @@ export function TikTokTrackingReport({
           {analysis?.summary_sections || analysis?.summary ? (
             <Card title="Summary">
               {analysis.summary_sections ? (
-                <PostSummarySections
-                  summary={analysis.summary_sections}
-                  pendingLabel={summaryPending ? "Analyzing video content…" : undefined}
-                />
+                <PostSummarySections summary={analysis.summary_sections} />
               ) : summarySections ? (
                 <Summary section={summarySections} />
               ) : (

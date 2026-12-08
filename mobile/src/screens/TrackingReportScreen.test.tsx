@@ -1,9 +1,18 @@
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import { getTikTokTrackedPost, getTikTokTrackedPosts, getTrackedPost, getTrackedPosts } from "../services/api";
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
+import { AccessibilityInfo } from "react-native";
+import {
+  getTikTokTrackedPost,
+  getTikTokTrackedPosts,
+  getTrackedPost,
+  getTrackedPosts,
+  refreshTikTokTrackedPost,
+  refreshTrackedPost,
+} from "../services/api";
 import { TikTokTrackedPost, TrackedPost } from "../types";
 import { TrackingReportScreen } from "./TrackingReportScreen";
 
 jest.mock("../services/api", () => ({
+  ApiError: class ApiError extends Error {},
   getTrackedPost: jest.fn(),
   getTrackedPosts: jest.fn(),
   refreshTrackedPost: jest.fn(),
@@ -11,6 +20,16 @@ jest.mock("../services/api", () => ({
   getTikTokTrackedPosts: jest.fn(),
   refreshTikTokTrackedPost: jest.fn(),
 }));
+
+beforeEach(() => {
+  jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+  jest.clearAllMocks();
+});
 
 function postWithUnavailableComparison(
   reason: "too_early" | "too_few_posts" | null,
@@ -127,8 +146,8 @@ describe("TrackingReportScreen", () => {
       "too_few_posts",
       "lifetime",
       "Reel",
-      2,
-      "Comparison unlocks once you have at least 6 other analyzed Reels to compare against. You have 2 so far — track 4 more.",
+      5,
+      "Comparison unlocks once you have at least 6 other analyzed Reels to compare against. You have 5 so far — track 1 more.",
     ],
     [null, "lifetime", "Image", 0, "Comparison needs at least 6 other analyzed posts in the same format."],
   ] as const)(
@@ -225,13 +244,15 @@ describe("TrackingReportScreen", () => {
     }
   });
 
-  it("keeps the pending summary message unchanged", async () => {
+  it("shows the loading animation on first open while the summary is pending", async () => {
     const post = postWithUnavailableComparison("too_early", "same_age", { summary_status: "pending" });
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
 
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
 
-    await waitFor(() => expect(view.getByText("Your summary is being prepared.")).toBeTruthy());
+    expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
+    expect(view.queryByText("A tracked post")).toBeNull();
+    expect(view.queryByText("Summary")).toBeNull();
   });
 
   it("shows TikTok's unlabelled backend summary as original text", async () => {
@@ -265,13 +286,13 @@ describe("TrackingReportScreen", () => {
     expect(view.getByText("Do not change")).toBeTruthy();
   });
 
-  it("prefers the shared structured Summary for TikTok while background generation runs", async () => {
+  it("shows the structured TikTok summary only after generation finishes", async () => {
+    jest.useFakeTimers();
     const post = tikTokPost("Legacy summary.");
     if (!post.analysis) throw new Error("Missing analysis fixture.");
-    post.analysis.summary_status = "pending";
-    post.analysis.summary_sections = {
+    const summary = {
       verdict: "Sharing was the clearest signal.",
-      post_type: "share_driven",
+      post_type: "share_driven" as const,
       insights: [
         {
           fact_id: "post_type",
@@ -290,18 +311,94 @@ describe("TrackingReportScreen", () => {
         },
       ],
       worked: [{ fact_id: "post_type", statement: "Keep the recognizable format." }],
-      improve: [{ fact_id: "retention", statement: "Preview the result earlier." }],
+      improve: [
+        {
+          fact_id: "caption_signals",
+          statement:
+            'Shorten "This is a long caption about every step needed to set up the camera and prepare the room before recording the opening shot" before the call to action.',
+        },
+      ],
       next_test: "Test an earlier payoff and compare average watch time.",
     };
-    jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+    jest
+      .mocked(getTikTokTrackedPost)
+      .mockResolvedValueOnce({
+        ...post,
+        analysis: { ...post.analysis, summary_status: "pending", summary_sections: summary },
+      })
+      .mockResolvedValueOnce({
+        ...post,
+        analysis: { ...post.analysis, summary_status: "ready", summary_sections: summary },
+      });
 
     const view = await render(
       <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
     );
-    expect(await view.findByText("Sharing was the clearest signal.")).toBeTruthy();
+    expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
+    expect(view.queryByText("Sharing was the clearest signal.")).toBeNull();
+    await act(() => jest.advanceTimersByTimeAsync(5_000));
+
+    expect(view.getByText("Sharing was the clearest signal.")).toBeTruthy();
     expect(view.getByText("The format may be easy to pass along.")).toBeTruthy();
     expect(view.getByText("Key insights")).toBeTruthy();
     expect(view.queryByText("Legacy summary.")).toBeNull();
+    expect(view.queryByRole("progressbar")).toBeNull();
+    expect(view.queryByText("Analyzing video content…")).toBeNull();
+    expect(view.getByText(/Shorten "This is a long caption.*…" before the call to action\./)).toBeTruthy();
     expect(view.getByText("Track at least two other TikTok posts to compare their usual ranges.")).toBeTruthy();
   });
+
+  it.each(["Instagram", "TikTok"] as const)(
+    "replaces the %s report during Refresh and offers Retry",
+    async (platform) => {
+      const failure = new Error("Could not update the analysis.");
+      const instagram = postWithUnavailableComparison("too_early", "same_age");
+      const tiktok = tikTokPost("Original TikTok summary.");
+      let failRefresh = () => {};
+      if (platform === "Instagram") {
+        jest.mocked(getTrackedPost).mockResolvedValueOnce(instagram);
+        jest
+          .mocked(refreshTrackedPost)
+          .mockImplementationOnce(
+            () =>
+              new Promise((_, reject) => {
+                failRefresh = () => reject(failure);
+              }),
+          )
+          .mockResolvedValueOnce({ ...instagram, media: { ...instagram.media, caption: "Updated report" } });
+      } else {
+        jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(tiktok);
+        jest
+          .mocked(refreshTikTokTrackedPost)
+          .mockImplementationOnce(
+            () =>
+              new Promise((_, reject) => {
+                failRefresh = () => reject(failure);
+              }),
+          )
+          .mockResolvedValueOnce({ ...tiktok, caption: "Updated report" });
+      }
+
+      const view = await render(
+        <TrackingReportScreen
+          accessToken="token"
+          initial={platform === "Instagram" ? instagram : undefined}
+          initialTikTok={platform === "TikTok" ? tiktok : undefined}
+          initialPlatform={platform}
+        />,
+      );
+      await fireEvent.press(view.getByText("Refresh metrics"));
+
+      expect(view.getByRole("progressbar", { name: "Analyzing your post" })).toBeTruthy();
+      expect(view.queryByText("Refresh metrics")).toBeNull();
+      expect(view.queryByText(platform === "Instagram" ? instagram.media.caption : tiktok.caption)).toBeNull();
+      await act(async () => failRefresh());
+      expect(view.getByRole("alert")).toHaveTextContent(failure.message);
+      expect(view.queryByRole("progressbar")).toBeNull();
+
+      await fireEvent.press(view.getByRole("button", { name: "Retry" }));
+      expect(await view.findByText("Updated report")).toBeTruthy();
+      expect(view.queryByRole("alert")).toBeNull();
+    },
+  );
 });

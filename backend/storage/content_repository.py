@@ -135,6 +135,19 @@ class ContentRepository:
             )
         return self._text_cache(record) if record else None
 
+    def get_text_caches(self, user_id: str, cache_keys: list[str]) -> dict[str, InsightTextCache]:
+        if not cache_keys:
+            return {}
+        factory = session_factory()
+        with factory() as session:
+            records = session.scalars(
+                select(InsightTextCacheRecord).where(
+                    InsightTextCacheRecord.user_id == user_id,
+                    InsightTextCacheRecord.cache_key.in_(cache_keys),
+                )
+            )
+            return {record.cache_key: self._text_cache(record) for record in records}
+
     def upsert_text_cache(self, item: InsightTextCache) -> InsightTextCache:
         factory = session_factory()
         with factory.begin() as session:

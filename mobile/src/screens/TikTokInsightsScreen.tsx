@@ -104,8 +104,9 @@ export function TikTokInsightsScreen({
     if (refreshing) return;
     setRefreshing(post.id);
     try {
-      const updated = await refreshTikTokTrackedPost(accessToken, post.id);
-      setItems((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      await refreshTikTokTrackedPost(accessToken, post.id);
+      const { items: nextItems } = await getTikTokTrackedPosts(accessToken);
+      setItems(nextItems);
       setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not refresh TikTok metrics.");
@@ -172,9 +173,9 @@ export function TikTokInsightsScreen({
                 compact
               />
             </View>
-            {sorted.map((post, index) => (
+            {sorted.map((post) => (
               <Pressable key={post.id} onPress={() => onOpen(post)} style={styles.postRow}>
-                <Text style={styles.rank}>#{index + 1}</Text>
+                <Text style={styles.rank}>{post.rank ? `#${post.rank}` : "–"}</Text>
                 <View style={styles.postMain}>
                   {post.thumbnail_url ? (
                     <Image source={{ uri: post.thumbnail_url }} style={styles.postImage} />

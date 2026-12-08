@@ -26,10 +26,11 @@ from backend.services.account_context import deserialize_account_context
 from backend.services.account_insights import (
     _format_key,
     _latest,
-    _mature,
     _metrics,
     build_post_analysis,
-    comparison_peer_snapshots,
+    comparison_peer_items,
+    history_peer_snapshots,
+    is_post_mature,
 )
 from backend.services.gemini import (
     GeminiConfigurationError,
@@ -46,13 +47,13 @@ from backend.services.media_inputs import (
     load_instagram_media_input,
 )
 from backend.services.tracked_items import load_tracked_items
-from backend.storage.content_repository import get_content_repository
+from backend.storage.content_repository import ContentRepository, get_content_repository
 from backend.storage.database import session_factory
 from backend.storage.instagram_repository import get_instagram_repository
 from backend.storage.models import InsightTextCache, InstagramComment
 
 SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v5"
-COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v4"
+COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v5"
 TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v5"
 MEDIA_ANALYSIS_PROMPT_VERSION = "media-analysis-v2"
 HOOK_WINDOW_SECONDS = 3
@@ -500,7 +501,7 @@ def post_context_facts(caption: str, raw_context: str) -> list[dict]:
 
 def _instagram_history_facts(selected: dict, items: list[dict], latest: Any, now: datetime) -> list[dict]:
     media = selected["media"]
-    peers = comparison_peer_snapshots(selected, items, latest, _mature(media, now), now)
+    peers = history_peer_snapshots(selected, items, latest, is_post_mature(media.published_at, now), now)
     settled = feedback._aware(now) - timedelta(days=post_diagnosis.PATTERN_MIN_AGE_DAYS)
     pattern_history = [
         (str(item["media"].caption or ""), _metrics(snapshot))
@@ -601,7 +602,7 @@ def comparison_verdict(rows: list[dict]) -> Verdict:
 
 def build_comparison_facts(
     selected: dict,
-    items: list[dict],
+    peers: list[dict],
     analysis: dict,
     summary: InstagramSummarySections,
     summary_facts: list[dict],
@@ -610,10 +611,7 @@ def build_comparison_facts(
 ) -> list[dict]:
     chart = _comparison_rows(analysis)
     rows = chart["rows"]
-    peers = comparison_peer_snapshots(
-        selected, items, feedback.ordered_snapshots(selected)[-1], analysis["comparison_basis"] == "lifetime", now
-    )
-    metrics = [_metrics(peer) for peer in peers]
+    metrics = [_metrics(_latest(peer)) for peer in peers]
     differences = []
     for row in rows:
         metric = row["metric"]
@@ -629,7 +627,7 @@ def build_comparison_facts(
         feedback._fact("verdict", "verdict", {}, verdict, True),
         *(
             fact
-            for fact in feedback.build_feedback_facts(selected, items, analysis, now, include_likes=True)
+            for fact in feedback.build_feedback_facts(selected, peers, analysis, now, include_likes=True)
             if fact["type"] in PEER_FACT_TYPES
         ),
         feedback._fact("summary_sections", "summary_sections", {"context": summary.model_dump()}, "", False),
@@ -1624,6 +1622,33 @@ def _cache_result(
         return None
 
 
+def _ready_cached_summary(
+    cache: InsightTextCache | None, item: dict, consented: bool
+) -> InstagramSummarySections | None:
+    if cache is None:
+        return None
+    summary = _cache_result(cache, SUMMARY_PROMPT_VERSION, consented, InstagramSummarySections)
+    if summary is None:
+        return None
+    snapshot_ids = [snapshot.id for snapshot in feedback.ordered_snapshots(item)]
+    identity = _find(cache.facts_json, "snapshot_identity")
+    return summary if identity and identity.get("evidence", {}).get("snapshot_ids") == snapshot_ids else None
+
+
+def load_ready_comparison_summaries(
+    content: ContentRepository, user_id: str, items: list[dict], consented: bool, now: datetime
+) -> dict[str, InstagramSummarySections | None]:
+    eligible = {item["tracking"].id: item for item in items if item.get("media") and summary_gate(item, now)[0]}
+    caches = content.get_text_caches(user_id, [f"summary:{tracked_id}" for tracked_id in eligible]) if eligible else {}
+    ready = {}
+    for tracked_id, item in eligible.items():
+        summary = _ready_cached_summary(caches.get(f"summary:{tracked_id}"), item, consented)
+        if summary is not None or not consented:
+            # Without consent the deterministic Summary is ready as soon as the gate opens.
+            ready[tracked_id] = summary
+    return ready
+
+
 def report_feedback(
     content: Any,
     user_id: str,
@@ -1642,12 +1667,7 @@ def report_feedback(
     comparison_status: ComparisonFeedbackStatus = "none"
     if eligible:
         cached_summary = content.get_text_cache(user_id, f"summary:{tracked_id}")
-        summary = _cache_result(cached_summary, SUMMARY_PROMPT_VERSION, consented, InstagramSummarySections)
-        if summary:
-            snapshot_ids = [snapshot.id for snapshot in feedback.ordered_snapshots(selected)]
-            snapshot = next((fact for fact in cached_summary.facts_json if fact["id"] == "snapshot_identity"), None)
-            if not snapshot or snapshot["evidence"]["snapshot_ids"] != snapshot_ids:
-                summary = None
+        summary = _ready_cached_summary(cached_summary, selected, consented)
         summary_status = "ready"
         if summary is None:
             media = selected["media"]
@@ -1675,7 +1695,7 @@ def report_feedback(
             summary = summary_template(facts)
             if consented:
                 summary_status = "pending"
-    if summary and summary_status == "ready" and analysis["comparable"]:
+    if summary and summary_status == "ready" and analysis["usual_ranges"]:
         comparison_status = "pending"
         cached = content.get_text_cache(user_id, f"comparison_feedback:{tracked_id}")
         candidate = _cache_result(cached, COMPARISON_PROMPT_VERSION, consented, InstagramComparisonFeedback)
@@ -2189,58 +2209,77 @@ def refresh_instagram_feedback(
     permitted = "instagram_business_manage_comments" in account.scopes
     context = get_account_context(user_id)
     now = datetime.now(UTC)
-    # Refresh the selected post first. Its capture can also make another
-    # post's chart comparable or change the peers behind that chart.
-    if tracked_post_id:
-        items.sort(key=lambda item: item["tracking"].id != tracked_post_id)
-    for selected in items:
-        tracked_id = selected["tracking"].id
-        if not selected.get("media") or not summary_gate(selected, now)[0]:
-            continue
-        analysis = build_post_analysis(selected, items, summary=None, audience_comments={}, now=now)
-        if tracked_post_id and tracked_id != tracked_post_id and not analysis["comparable"]:
-            continue
-        snapshots = feedback.ordered_snapshots(selected)
-        comments = comments_fact(
-            snapshots[-1].comments,
-            comments_by_tracking.get(tracked_id, []),
+
+    def observed_comments(selected: dict, latest: Any) -> dict:
+        return comments_fact(
+            latest.comments,
+            comments_by_tracking.get(selected["tracking"].id, []),
             enabled=enabled,
             permitted=permitted,
             consented=consented,
             sync_error=account.session_sync_error,
         )
+
+    # Publish Summaries before building comparisons so a newly ready post is
+    # available as a peer for every report in this refresh.
+    for selected in items:
+        tracked_id = selected["tracking"].id
+        if tracked_post_id and tracked_id != tracked_post_id:
+            continue
+        if not selected.get("media") or not summary_gate(selected, now)[0]:
+            continue
+        snapshots = feedback.ordered_snapshots(selected)
+        comments = observed_comments(selected, snapshots[-1])
         try:
             media_analysis = get_media_analysis(user_id, tracked_id, selected["media"], consented=consented)
             if media_analysis is None:
                 continue
             facts = build_summary_facts(selected, context, comments, media_analysis, items=items, now=now)
-            retry = retry_template_fallback and (not tracked_post_id or tracked_post_id == tracked_id)
-            summary = _generate_sections(
+            _generate_sections(
                 user_id,
                 tracked_id,
                 facts,
                 InstagramSummarySections,
                 consented=consented,
-                retry_template_fallback=retry,
+                retry_template_fallback=retry_template_fallback,
                 snapshot_identity=tuple(snapshot.id for snapshot in snapshots),
             )
-            if summary and analysis["comparable"]:
-                audience = (
-                    repository.get_text_cache(user_id, f"audience:{tracked_id}")
-                    if comments["evidence"]["available"]
-                    else None
-                )
-                comparison_facts = build_comparison_facts(
-                    selected, items, analysis, summary, facts, audience.text if audience else "", now
-                )
-                _generate_sections(
-                    user_id,
-                    tracked_id,
-                    comparison_facts,
-                    InstagramComparisonSections,
-                    consented=consented,
-                    retry_template_fallback=retry,
-                )
+        except Exception as exc:
+            feedback.LOGGER.warning(
+                "instagram_feedback_refresh_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__
+            )
+
+    ready_summaries = load_ready_comparison_summaries(repository, user_id, items, consented, now)
+    ready_items = [item for item in items if item["tracking"].id in ready_summaries]
+    for selected in ready_items:
+        tracked_id = selected["tracking"].id
+        peers = comparison_peer_items(selected, ready_items, now)
+        analysis = build_post_analysis(selected, peers, summary=None, audience_comments={}, now=now)
+        if not analysis["usual_ranges"]:
+            continue
+        try:
+            comments = observed_comments(selected, feedback.ordered_snapshots(selected)[-1])
+            summary = ready_summaries[tracked_id]
+            if summary is None:
+                summary = summary_template(build_summary_facts(selected, context, comments, items=items, now=now))
+            facts = [comments, *post_context_facts(str(selected["media"].caption or ""), context)]
+            audience = (
+                repository.get_text_cache(user_id, f"audience:{tracked_id}")
+                if comments["evidence"]["available"]
+                else None
+            )
+            comparison_facts = build_comparison_facts(
+                selected, peers, analysis, summary, facts, audience.text if audience else "", now
+            )
+            _generate_sections(
+                user_id,
+                tracked_id,
+                comparison_facts,
+                InstagramComparisonSections,
+                consented=consented,
+                retry_template_fallback=retry_template_fallback
+                and (not tracked_post_id or tracked_post_id == tracked_id),
+            )
         except Exception as exc:
             feedback.LOGGER.warning(
                 "instagram_feedback_refresh_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__

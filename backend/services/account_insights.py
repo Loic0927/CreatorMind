@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 MIN_COMPARABLE_POSTS = 6
+POST_MATURITY_AGE = timedelta(hours=24)
 PERCENTILE_RANGE_AT = 15
 NEEDS_REFRESH_AFTER = timedelta(hours=24)
 METRIC_ORDER = ("views", "reach", "engagement_rate", "shares", "saves", "comments")
@@ -27,9 +28,17 @@ def _format_label(media_type: str) -> str:
     return "Reel" if value == "video" else "Carousel" if value == "carousel_album" else "Image"
 
 
-def _mature(media: Any, now: datetime) -> bool:
-    threshold = 14 if _format_key(media.media_type) == "video" else 7
-    return (now - _aware(media.published_at)).total_seconds() >= threshold * 86400
+def is_post_mature(published_at: datetime | None, now: datetime) -> bool:
+    if published_at is None:
+        return False
+    return _aware(now).astimezone(UTC) - _aware(published_at).astimezone(UTC) >= POST_MATURITY_AGE
+
+
+def rank_by_views(views_by_post: dict[str, int]) -> dict[str, int]:
+    if len(views_by_post) < MIN_COMPARABLE_POSTS:
+        return {}
+    ordered = sorted(views_by_post, key=views_by_post.__getitem__, reverse=True)
+    return {post_id: rank for rank, post_id in enumerate(ordered, start=1)}
 
 
 def _latest(item: dict[str, Any]) -> Any | None:
@@ -90,7 +99,7 @@ def _post(item: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         "media_type": str(media.media_type or "IMAGE").upper(),
         "media_type_label": _format_label(media.media_type),
         "format_key": _format_key(media.media_type),
-        "mature": _mature(media, now),
+        "mature": is_post_mature(media.published_at, now),
         "has_metrics": has_metrics,
         "needs_refresh": not has_metrics or stale,
         "metrics": values,
@@ -107,12 +116,11 @@ def performance_posts(items: list[dict[str, Any]], now: datetime | None = None) 
         if post["mature"] and post["metrics"]["views"] is not None:
             groups[post["format_key"]].append(post)
     for group in groups.values():
-        if len(group) < MIN_COMPARABLE_POSTS:
-            continue
-        ordered = sorted(group, key=lambda post: post["metrics"]["views"], reverse=True)
-        for rank, post in enumerate(ordered, start=1):
-            post["rank"] = rank
-            post["comparison_size"] = len(ordered)
+        ranks = rank_by_views({post["tracked_post_id"]: post["metrics"]["views"] for post in group})
+        if ranks:
+            for post in group:
+                post["rank"] = ranks[post["tracked_post_id"]]
+                post["comparison_size"] = len(ranks)
     return sorted(posts, key=lambda post: post["published_at"], reverse=True)
 
 
@@ -196,14 +204,14 @@ def _range_positions(current: float, lower: float, upper: float) -> tuple[float,
     return position(lower), position(upper), position(current)
 
 
-def comparison_peer_snapshots(
+def history_peer_snapshots(
     selected: dict[str, Any],
     items: list[dict[str, Any]],
     latest: Any | None,
     selected_is_mature: bool,
     current_time: datetime,
 ) -> list[Any]:
-    """Select the exact snapshots underlying the comparison chart."""
+    """Select snapshots for the post's historical Summary evidence."""
     media = selected["media"]
     peer_snapshots: list[Any] = []
     selected_age = _aware(latest.captured_at) - _aware(media.published_at) if latest is not None else None
@@ -218,7 +226,7 @@ def comparison_peer_snapshots(
         if _format_key(item["media"].media_type) != _format_key(media.media_type):
             continue
         if selected_is_mature:
-            if not _mature(item["media"], current_time):
+            if not is_post_mature(item["media"].published_at, current_time):
                 continue
             peer_latest = _latest(item)
             if peer_latest is not None:
@@ -242,9 +250,33 @@ def comparison_peer_snapshots(
     return peer_snapshots
 
 
+def comparison_peer_items(
+    selected: dict[str, Any], ready_items: list[dict[str, Any]], now: datetime
+) -> list[dict[str, Any]]:
+    """Select distinct posts for the report from items with ready Summaries."""
+    media = selected["media"]
+    format_key = _format_key(media.media_type)
+    cutoff = _aware(now).astimezone(UTC) - POST_MATURITY_AGE
+    seen = {media.id}
+    peers = []
+    for item in ready_items:
+        peer = item["media"]
+        if (
+            peer.id in seen
+            or _format_key(peer.media_type) != format_key
+            or not peer.published_at
+            or _aware(peer.published_at) >= cutoff
+            or _latest(item) is None
+        ):
+            continue
+        seen.add(peer.id)
+        peers.append(item)
+    return peers
+
+
 def build_post_analysis(
     selected: dict[str, Any],
-    items: list[dict[str, Any]],
+    peers: list[dict[str, Any]],
     *,
     summary: str | None,
     audience_comments: dict[str, Any],
@@ -254,17 +286,15 @@ def build_post_analysis(
     media = selected["media"]
     latest = _latest(selected)
     current_metrics = _metrics(latest)
-    selected_is_mature = _mature(media, current_time)
-    comparison_basis = "lifetime" if selected_is_mature else "same_age"
-    peer_snapshots = comparison_peer_snapshots(selected, items, latest, selected_is_mature, current_time)
+    count = len(peers)
+    comparable = count >= MIN_COMPARABLE_POSTS
 
     rows: list[dict[str, Any]] = []
-    if len(peer_snapshots) >= MIN_COMPARABLE_POSTS and latest is not None:
+    if comparable and latest is not None:
+        peer_metrics = [_metrics(_latest(item)) for item in peers]
         for metric in METRIC_ORDER:
             current_value = current_metrics.get(metric)
-            peer_values = [
-                float(value) for snapshot in peer_snapshots if (value := _metrics(snapshot).get(metric)) is not None
-            ]
+            peer_values = [float(values[metric]) for values in peer_metrics if values[metric] is not None]
             if current_value is None or len(peer_values) < MIN_COMPARABLE_POSTS:
                 continue
             if len(peer_values) >= PERCENTILE_RANGE_AT:
@@ -293,18 +323,13 @@ def build_post_analysis(
 
     stands_out = [row for row in rows if row["status"] == "above"]
     weaker = [row for row in rows if row["status"] == "below"]
-    comparable = len(peer_snapshots) >= MIN_COMPARABLE_POSTS and bool(rows)
-    not_comparable_reason = None
-    if not comparable:
-        not_comparable_reason = "too_few_posts" if selected_is_mature else "too_early"
-
     published = _aware(media.published_at)
     return {
         "comparable": comparable,
-        "comparable_count": len(peer_snapshots),
+        "comparable_count": count,
         "required_comparable_posts": MIN_COMPARABLE_POSTS,
-        "comparison_basis": comparison_basis,
-        "not_comparable_reason": not_comparable_reason,
+        "comparison_basis": "lifetime",
+        "not_comparable_reason": None if comparable else "too_few_posts",
         "summary": summary,
         "stands_out": stands_out,
         "weaker": weaker,

@@ -11,7 +11,7 @@ import pytest
 from backend.services import gemini, media_inputs
 from backend.services import instagram_feedback as report
 from backend.services.account_context import AccountContextFields, serialize_account_context
-from backend.services.account_insights import build_post_analysis
+from backend.services.account_insights import build_post_analysis, comparison_peer_items
 from backend.storage.models import InstagramInsightSnapshot, InstagramMedia
 
 NOW = datetime.now(UTC)
@@ -86,7 +86,7 @@ def test_summary_gate_uses_publication_and_snapshot_age(
         published=published, captured=published + timedelta(minutes=capture_age_minutes), milestone=milestone
     )
     assert report.summary_gate(selected, NOW) == (eligible, published + timedelta(hours=24))
-    analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
+    analysis = build_post_analysis(selected, [], summary=None, audience_comments={}, now=NOW)
     response = report.report_feedback(
         SimpleNamespace(get_text_cache=lambda *_: None), "user", "selected", selected, analysis, False, NOW
     )
@@ -311,6 +311,7 @@ def cache(monkeypatch):
     repo = SimpleNamespace(
         persistent=False,
         get_text_cache=lambda user, key: entries.get((user, key)),
+        get_text_caches=lambda user, keys: {key: entries[user, key] for key in keys if (user, key) in entries},
         upsert_text_cache=lambda entry: entries.update({(entry.user_id, entry.cache_key): entry}),
     )
     monkeypatch.setattr(report, "get_content_repository", lambda: repo)
@@ -382,7 +383,9 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     assert report._get(summary.facts_json, "media_analysis")["evidence"]["reason"] == "no_consent"
 
     items.append(peers[-1])
-    analysis = build_post_analysis(selected, items, summary=None, audience_comments={}, now=NOW)
+    ready = report.load_ready_comparison_summaries(repository, "user", items, False, NOW)
+    peers_for_analysis = comparison_peer_items(selected, [item for item in items if item["tracking"].id in ready], NOW)
+    analysis = build_post_analysis(selected, peers_for_analysis, summary=None, audience_comments={}, now=NOW)
     response = report.report_feedback(repository, "user", "selected", selected, analysis, False, NOW)
     assert response["comparison_feedback_status"] == "pending"
     report.refresh_instagram_feedback("user", "selected")
@@ -408,6 +411,32 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     assert result["comparison_feedback"] is None
     report.refresh_instagram_feedback("user", "selected")
     assert entries["user", "summary:selected"].input_hash != summary.input_hash
+
+
+def test_refresh_unlocks_other_ready_reports_when_the_sixth_peer_becomes_ready(cache, monkeypatch):
+    entries, _ = cache
+    items = [_item(f"post-{index}", views=900 + 100 * index) for index in range(6)]
+    account = SimpleNamespace(instagram_user_id="ig", scopes=[], session_sync_error=None)
+    monkeypatch.setattr(report, "get_instagram_repository", lambda: SimpleNamespace(get_connection=lambda _: account))
+    monkeypatch.setattr(report, "load_tracked_items", lambda *_, **__: (items, {}))
+    monkeypatch.setattr(report, "instagram_comment_ingestion_enabled", lambda *_: False)
+    monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(report, "get_account_context", lambda _: "")
+    monkeypatch.setattr(report, "get_media_analysis", lambda *_, **__: report._unavailable_media_fact("too_large"))
+    monkeypatch.setattr(report, "_request_sections", lambda *_, **__: (None, None))
+
+    report.refresh_instagram_feedback("user")
+    assert len(entries) == 6
+    assert all(key.startswith("summary:") for _, key in entries)
+
+    items.append(_item("post-6", views=1500))
+    report.refresh_instagram_feedback("user", "post-6")
+
+    for item in items:
+        tracked_id = item["tracking"].id
+        comparison = entries["user", f"comparison_feedback:{tracked_id}"]
+        rows = report._get(comparison.facts_json, "comparison_rows")["evidence"]["rows"]
+        assert next(row for row in rows if row["metric"] == "views")["group_size"] == 7
 
 
 def _media_payload(moment=14):
@@ -603,11 +632,11 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
 
 def test_comparison_rejects_unsupported_numbers_citations_and_repeated_improvements():
     selected = _item()
-    items = [selected, *[_item(f"peer-{index}") for index in range(6)]]
-    analysis = build_post_analysis(selected, items, summary=None, audience_comments={}, now=NOW)
+    peers = [_item(f"peer-{index}") for index in range(6)]
+    analysis = build_post_analysis(selected, peers, summary=None, audience_comments={}, now=NOW)
     summary_facts = report.build_summary_facts(selected, "", _comments())
     summary = report.summary_template(summary_facts)
-    facts = report.build_comparison_facts(selected, items, analysis, summary, summary_facts, "", NOW)
+    facts = report.build_comparison_facts(selected, peers, analysis, summary, summary_facts, "", NOW)
     payload = report.comparison_template(facts).model_dump()
     assert report.validate_sections(payload, report.InstagramComparisonSections, facts)[1] is None
     for modified, reason in [
@@ -821,7 +850,7 @@ def test_instagram_background_retries_missing_media_when_a_url_arrives(cache, mo
 
     monkeypatch.setattr(report, "load_instagram_media_input", download)
     monkeypatch.setattr(report, "generate_gemini_content", lambda *_args, **_kwargs: json.dumps(_media_payload()))
-    analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
+    analysis = build_post_analysis(selected, [], summary=None, audience_comments={}, now=NOW)
     assert (
         report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)["summary_status"]
         == "pending"
@@ -917,7 +946,7 @@ def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monke
 
     monkeypatch.setattr(report, "generate_gemini_content", provider_error)
     monkeypatch.setattr(report.feedback, "_log", audit_error)
-    analysis = build_post_analysis(selected, [selected], summary=None, audience_comments={}, now=NOW)
+    analysis = build_post_analysis(selected, [], summary=None, audience_comments={}, now=NOW)
     pending = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert pending["summary_status"] == "pending"
     assert all(item["meaning"] for item in pending["summary_sections"]["insights"])

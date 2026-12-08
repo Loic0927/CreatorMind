@@ -12,6 +12,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from backend.auth import AuthenticatedUser, require_user
+from backend.services.account_insights import is_post_mature, rank_by_views
 from backend.services.instagram_feedback import InstagramSummarySections
 from backend.services.tiktok import (
     TikTokServiceError,
@@ -393,7 +394,16 @@ def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_ta
         raise _repository_error() from None
     if background_tasks is not None and _stale_tiktok_posts(items):
         background_tasks.add_task(_refresh_stale_tiktok_metrics, user.id)
-    return {"items": items}
+    now = datetime.now(UTC)
+    # The tracked feed is a single video format.
+    ranks = rank_by_views(
+        {
+            item["id"]: item["views"]
+            for item in items
+            if item["views"] is not None and is_post_mature(item["published_at"], now)
+        }
+    )
+    return {"items": [{**item, "rank": ranks.get(item["id"])} for item in items]}
 
 
 def _stale_tiktok_posts(items: list[dict]) -> list[dict]:

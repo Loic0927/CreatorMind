@@ -87,6 +87,7 @@ export type TikTokTrackedPost = {
   comments?: number | null;
   shares?: number | null;
   views?: number | null;
+  rank?: number | null;
   engagement_rate?: number | null;
   metrics_updated_at?: string | null;
   created_at: string;

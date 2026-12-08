@@ -1,4 +1,5 @@
 import type { CitedStatement, InstagramSummarySections } from "../../../../shared/api";
+import { truncateQuotedAnchors } from "@/lib/instagram-report";
 
 const blockClass = "rounded-xl p-4";
 const labelClass = "text-[11px] font-black uppercase tracking-[.06em] text-primary";
@@ -7,10 +8,12 @@ export function FeedbackBlock({
   label,
   value,
   highlighted = false,
+  shortenQuotes = false,
 }: {
   label?: string;
   value: string | CitedStatement[];
   highlighted?: boolean;
+  shortenQuotes?: boolean;
 }) {
   return (
     <div className={`${blockClass} ${highlighted ? "bg-selected" : "bg-subtle"}`}>
@@ -20,7 +23,7 @@ export function FeedbackBlock({
       ) : (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
           {value.map(({ fact_id, statement }) => (
-            <li key={`${fact_id}-${statement}`}>{statement}</li>
+            <li key={`${fact_id}-${statement}`}>{shortenQuotes ? truncateQuotedAnchors(statement) : statement}</li>
           ))}
         </ul>
       )}
@@ -36,21 +39,10 @@ const postTypeLabels = {
   unknown: null,
 } satisfies Record<InstagramSummarySections["post_type"], string | null>;
 
-export function PostSummarySections({
-  summary,
-  pendingLabel,
-}: {
-  summary: InstagramSummarySections;
-  pendingLabel?: string;
-}) {
+export function PostSummarySections({ summary }: { summary: InstagramSummarySections }) {
   const postType = postTypeLabels[summary.post_type];
   return (
     <div className="mt-3 space-y-3">
-      {pendingLabel ? (
-        <p role="status" className="text-sm text-muted">
-          {pendingLabel}
-        </p>
-      ) : null}
       <div className={`${blockClass} flex flex-wrap items-start gap-2 bg-selected`}>
         <p className="min-w-0 flex-1 text-sm font-semibold text-ink">{summary.verdict}</p>
         {postType ? (
@@ -69,8 +61,8 @@ export function PostSummarySections({
         </ul>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <FeedbackBlock label="Worked" value={summary.worked} />
-        <FeedbackBlock label="Improve" value={summary.improve} />
+        <FeedbackBlock label="Worked" value={summary.worked} shortenQuotes />
+        <FeedbackBlock label="Improve" value={summary.improve} shortenQuotes />
       </div>
       <FeedbackBlock label="Next test" value={summary.next_test} />
     </div>

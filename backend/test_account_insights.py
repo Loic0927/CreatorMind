@@ -1,7 +1,14 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from backend.services.account_insights import build_post_analysis, performance_posts
+import pytest
+
+from backend.services.account_insights import (
+    build_post_analysis,
+    comparison_peer_items,
+    history_peer_snapshots,
+    performance_posts,
+)
 
 NOW = datetime(2026, 10, 30, tzinfo=UTC)
 
@@ -31,7 +38,11 @@ def item(index, views, *, reach=None, engagement=5.0, hours_old=1):
 
 def analysis(selected, peers):
     return build_post_analysis(
-        selected, [selected, *peers], summary=None, audience_comments={"state": "too_few"}, now=NOW
+        selected,
+        comparison_peer_items(selected, [selected, *peers], NOW),
+        summary=None,
+        audience_comments={"state": "too_few"},
+        now=NOW,
     )
 
 
@@ -41,6 +52,67 @@ def test_not_enough_comparable_posts_hides_all_range_sections():
     assert result["comparison_basis"] == "lifetime"
     assert result["not_comparable_reason"] == "too_few_posts"
     assert result["stands_out"] == result["weaker"] == result["usual_ranges"] == []
+
+
+@pytest.mark.parametrize("media_type", ["IMAGE", "CAROUSEL_ALBUM", "VIDEO", "REELS"])
+@pytest.mark.parametrize("age_minutes, expected_rank", [(0, None), (1439, None), (1440, 1), (1441, 1)])
+def test_insights_views_rank_requires_24_hours_and_six_same_format_posts(media_type, age_minutes, expected_rank):
+    selected = item(0, 100, reach=1)
+    selected["media"].published_at = NOW - timedelta(minutes=age_minutes)
+    selected["latest"].captured_at = NOW
+    peers = [item(i, 10 + i, reach=1000) for i in range(1, 6)]
+    for peer in peers:
+        peer["media"].published_at = NOW - timedelta(hours=25)
+    for post in [selected, *peers]:
+        post["media"].media_type = media_type
+    other_format = item(6, 200)
+    other_format["media"].media_type = "IMAGE" if media_type in {"VIDEO", "REELS"} else "VIDEO"
+
+    posts = performance_posts([selected, *peers, other_format], now=NOW)
+
+    assert posts[0]["tracked_post_id"] == "t0"
+    assert posts[0]["mature"] is (expected_rank is not None)
+    assert posts[0]["rank"] == expected_rank
+    assert posts[0]["comparison_size"] == (6 if expected_rank is not None else 0)
+    assert posts[-1]["rank"] is None
+    assert [post["rank"] for post in posts[1:-1]] == ([6, 5, 4, 3, 2] if expected_rank else [None] * 5)
+
+
+def test_comparison_unlocks_with_six_other_ready_posts_older_than_24_hours():
+    selected = item(0, 100)
+    selected["media"].published_at = NOW - timedelta(hours=24)
+    ready = [item(i, 200 + i, hours_old=0) for i in range(1, 9)]
+    for peer, minutes_old in zip(ready[5:], (1440, 1439, 60), strict=True):
+        peer["media"].published_at = NOW - timedelta(minutes=minutes_old)
+
+    result = analysis(selected, ready)
+    assert result["comparison_basis"] == "lifetime"
+    assert result["comparable_count"] == 5
+    assert result["required_comparable_posts"] - result["comparable_count"] == 1
+    assert result["comparable"] is False
+
+    ready[5]["media"].published_at -= timedelta(microseconds=1)
+    result = analysis(selected, ready)
+    assert result["comparable_count"] == 6
+    assert result["comparable"] is True
+    assert next(row for row in result["usual_ranges"] if row["metric"] == "views")["group_size"] == 7
+
+
+def test_comparison_counts_unique_media_and_unlocks_without_a_shared_metric():
+    selected = item(0, 100)
+    peers = [item(i, 200 + i) for i in range(1, 7)]
+    for peer in peers:
+        for metric in ("views", "reach", "engagement_rate", "shares", "saves", "comments", "likes"):
+            setattr(peer["latest"], metric, None)
+    repeat_trackings = [
+        post | {"tracking": SimpleNamespace(id=f"repeat-{index}")} for index, post in enumerate([selected, peers[0]])
+    ]
+
+    result = analysis(selected, [*peers, *repeat_trackings])
+
+    assert result["comparable_count"] == 6
+    assert result["comparable"] is True
+    assert result["usual_ranges"] == []
 
 
 def test_stands_out_and_weaker_use_account_range():
@@ -88,8 +160,8 @@ def _history_snapshot(identifier, captured_at, views):
     )
 
 
-def test_young_posts_compare_with_same_age_snapshots_including_young_peers():
-    selected_published = NOW - timedelta(hours=26)
+def test_young_post_history_uses_same_age_snapshots_including_young_peers():
+    selected_published = NOW - timedelta(hours=23)
     selected = _history_item(
         0,
         selected_published,
@@ -97,8 +169,8 @@ def test_young_posts_compare_with_same_age_snapshots_including_young_peers():
     )
     peers = []
     for index in range(6):
-        published = NOW - timedelta(days=30) if index < 5 else NOW - timedelta(days=2)
-        snapshots = [_history_snapshot(f"p{index}-same-age", published + timedelta(hours=23), 90 + index * 5)]
+        published = NOW - timedelta(days=30) if index < 5 else NOW - timedelta(hours=22)
+        snapshots = [_history_snapshot(f"p{index}-same-age", published + timedelta(hours=20), 90 + index * 5)]
         if index < 5:
             snapshots.extend(
                 [
@@ -108,20 +180,13 @@ def test_young_posts_compare_with_same_age_snapshots_including_young_peers():
             )
         peers.append(_history_item(index + 1, published, snapshots))
 
-    result = build_post_analysis(
-        selected, [selected, *peers], summary=None, audience_comments={"state": "too_few"}, now=NOW
-    )
+    snapshots = history_peer_snapshots(selected, [selected, *peers], selected["latest"], False, NOW)
 
-    views = next(row for row in result["usual_ranges"] if row["metric"] == "views")
-    assert result["comparable"] is True
-    assert result["comparison_basis"] == "same_age"
-    assert result["not_comparable_reason"] is None
-    assert result["comparable_count"] == 6
-    assert (views["usual_min"], views["usual_max"]) == (90, 115)
+    assert [snapshot.views for snapshot in snapshots] == [90, 95, 100, 105, 110, 115]
 
 
-def test_young_posts_report_too_early_when_too_few_same_age_peers_qualify():
-    selected_published = NOW - timedelta(hours=26)
+def test_young_post_report_counts_mature_ready_peers():
+    selected_published = NOW - timedelta(hours=23)
     selected = _history_item(
         0,
         selected_published,
@@ -136,13 +201,12 @@ def test_young_posts_report_too_early_when_too_few_same_age_peers_qualify():
         for index in range(1, 6)
     ]
 
-    result = build_post_analysis(
-        selected, [selected, *peers], summary=None, audience_comments={"state": "too_few"}, now=NOW
-    )
+    result = analysis(selected, peers)
 
     assert result["comparable"] is False
-    assert result["comparison_basis"] == "same_age"
-    assert result["not_comparable_reason"] == "too_early"
+    assert result["comparison_basis"] == "lifetime"
+    assert result["comparable_count"] == 5
+    assert result["not_comparable_reason"] == "too_few_posts"
     assert result["stands_out"] == result["weaker"] == result["usual_ranges"] == []
 
 

@@ -1,20 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import {
-  Session,
-  TikTokMetricKey,
-  TikTokTrackedPost,
-  getTikTokTrackedPost,
-  refreshTikTokTrackedPost,
-} from "@/lib/postbridge";
+import { useCallback } from "react";
+import { Session, TikTokMetricKey, getTikTokTrackedPost, refreshTikTokTrackedPost } from "@/lib/postbridge";
 import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { Card, PageTitle } from "@/components/dashboard/ui";
+import { LoadingState } from "@/components/dashboard/LoadingState";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { PostSummarySections } from "@/components/dashboard/PostSummarySections";
-import { scheduleFeedbackRefresh } from "@/lib/instagram-report";
-
-const SUMMARY_POLL_INTERVAL_MS = 5_000;
+import { useAnalysisReport } from "@/lib/instagram-report";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -35,47 +28,10 @@ export function TikTokPostTab({
   trackedId: string;
   onBack: () => void;
 }) {
-  const [post, setPost] = useState<TikTokTrackedPost | null>(null);
-  const [error, setError] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(false);
-  const load = useCallback(() => {
-    setError("");
-    getTikTokTrackedPost(session, trackedId)
-      .then(setPost)
-      .catch((reason) => setError(errorMessage(reason, "Could not load TikTok post.")));
-  }, [session, trackedId]);
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const refresh = async () => {
-    if (refreshing || cooldown) return;
-    setRefreshing(true);
-    setError("");
-    try {
-      setPost(await refreshTikTokTrackedPost(session, trackedId));
-      setCooldown(true);
-      window.setTimeout(() => setCooldown(false), 60_000);
-    } catch (reason) {
-      setError(errorMessage(reason, "Could not refresh TikTok metrics."));
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
+  const load = useCallback((id: string) => getTikTokTrackedPost(session, id), [session]);
+  const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(session, id), [session]);
+  const { post, error, cooldown, refresh, retry } = useAnalysisReport(trackedId, load, refreshPost);
   const analysis = post?.analysis;
-  const summaryPending = analysis?.summary_status === "pending";
-  useEffect(() => {
-    if (!summaryPending || refreshing || post?.id !== trackedId) return;
-    return scheduleFeedbackRefresh(
-      SUMMARY_POLL_INTERVAL_MS,
-      () => getTikTokTrackedPost(session, trackedId),
-      setPost,
-      (updated) => (updated.analysis?.summary_status === "pending" ? SUMMARY_POLL_INTERVAL_MS : null),
-      60,
-    );
-  }, [post?.id, refreshing, session, summaryPending, trackedId]);
 
   return (
     <section className="mx-auto w-full max-w-[720px]">
@@ -88,11 +44,21 @@ export function TikTokPostTab({
           Back
         </button>
       </div>
-      {error && post ? <p className="mb-3 text-sm text-muted">{error}</p> : null}
-      {error && !post ? (
-        <Card>{error}</Card>
+      {error ? (
+        <Card>
+          <p role="alert" className="text-sm text-muted">
+            {errorMessage(error.reason, "Could not load this TikTok analysis.")}
+          </p>
+          <button
+            type="button"
+            onClick={retry}
+            className="mt-5 min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong"
+          >
+            Retry
+          </button>
+        </Card>
       ) : !post ? (
-        <Card>Loading TikTok post…</Card>
+        <LoadingState label="Analyzing your post" inline />
       ) : (
         <div className="space-y-4">
           <Card>
@@ -114,11 +80,11 @@ export function TikTokPostTab({
                 </p>
                 <button
                   type="button"
-                  onClick={() => void refresh()}
-                  disabled={refreshing || cooldown}
+                  onClick={refresh}
+                  disabled={cooldown}
                   className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 pb-0 text-[13px] font-semibold text-primary disabled:opacity-50"
                 >
-                  {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh metrics"}
+                  {cooldown ? "Refreshed" : "Refresh metrics"}
                 </button>
               </div>
             </div>
@@ -132,10 +98,7 @@ export function TikTokPostTab({
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
               {analysis.summary_sections ? (
-                <PostSummarySections
-                  summary={analysis.summary_sections}
-                  pendingLabel={summaryPending ? "Analyzing video content…" : undefined}
-                />
+                <PostSummarySections summary={analysis.summary_sections} />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
               )}
