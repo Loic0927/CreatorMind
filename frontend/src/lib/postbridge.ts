@@ -37,6 +37,8 @@ import type {
   TrackingRecord,
   TrackedPost,
 } from "../../../shared/api";
+import type { AccountDeletionResult } from "../../../shared/legal";
+import { PRIVACY_POLICY_VERSION, TERMS_VERSION } from "./legal";
 export type {
   AccountContext,
   AccountInsights,
@@ -135,6 +137,7 @@ export type VerifyCodeOptions = {
   intent?: AuthIntent;
   privacyTermsAccepted?: boolean;
   aiProcessingConsent?: boolean;
+  age16Confirmed?: boolean;
 };
 
 export async function verifyCode(email: string, code: string, options: VerifyCodeOptions = {}): Promise<Session> {
@@ -148,6 +151,11 @@ export async function verifyCode(email: string, code: string, options: VerifyCod
         intent: options.intent ?? "sign_in",
         privacy_terms_accepted: options.privacyTermsAccepted ?? false,
         ai_processing_consent: options.aiProcessingConsent ?? false,
+        ...(options.intent === "sign_up" && {
+          age_16_confirmed: options.age16Confirmed ?? false,
+          privacy_policy_version: PRIVACY_POLICY_VERSION,
+          terms_version: TERMS_VERSION,
+        }),
       }),
     }),
   );
@@ -222,7 +230,7 @@ export const getAIProcessingConsent = (session: Session) =>
 export const grantAIProcessingConsent = (session: Session) =>
   authRequest<AIProcessingConsent>(session, "/auth/ai-processing-consent", { method: "POST" });
 export const revokeAIProcessingConsent = (session: Session) =>
-  authRequest<AIProcessingConsent>(session, "/auth/ai-processing-consent", { method: "DELETE" });
+  authRequest<AccountDeletionResult>(session, "/auth/ai-processing-consent", { method: "DELETE" });
 export const caption = (
   session: Session,
   payload: {
@@ -318,4 +326,5 @@ export const suggestAccountContext = (session: Session) =>
     not_inferred: string[];
   }>(session, "/auth/account-context/suggest");
 export const logout = (session: Session) => authRequest(session, "/auth/logout", { method: "POST" });
-export const deleteAccount = (session: Session) => authRequest(session, "/auth/account", { method: "DELETE" });
+export const deleteAccount = (session: Session) =>
+  authRequest<AccountDeletionResult>(session, "/auth/account", { method: "DELETE" });

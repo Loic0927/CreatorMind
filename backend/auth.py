@@ -110,6 +110,7 @@ def verify_login_code(
     intent: str = "sign_in",
     ai_processing_consent: bool = False,
     reviewer_code_match: bool | None = None,
+    legal_versions: tuple[str, str] | None = None,
 ) -> tuple[UserRecord, str, datetime]:
     if intent not in {"sign_in", "sign_up"}:
         raise ValueError("intent must be sign_in or sign_up")
@@ -159,6 +160,10 @@ def verify_login_code(
                 id=str(uuid4()),
                 email=email,
                 ai_processing_consented_at=now if ai_processing_consent else None,
+                privacy_policy_version=legal_versions[0] if legal_versions else None,
+                terms_version=legal_versions[1] if legal_versions else None,
+                legal_accepted_at=now if legal_versions else None,
+                age_confirmed_at=now if legal_versions else None,
                 created_at=now,
                 updated_at=now,
             )

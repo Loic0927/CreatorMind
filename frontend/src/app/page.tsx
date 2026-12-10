@@ -214,6 +214,9 @@ export default function HomePage() {
             <Link href="/terms" className="hover:text-[#076BD1]">
               Terms
             </Link>
+            <Link href="/data-deletion" className="hover:text-[#076BD1]">
+              Data Deletion Instructions
+            </Link>
             <Link href="/dashboard" className="hover:text-[#076BD1]">
               Sign in
             </Link>

@@ -1,5 +1,6 @@
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
+import type { AccountDeletionResult } from "../../../shared/legal";
 import { API_BASE_URL } from "../config/environment";
 import {
   AccountContext,
@@ -86,7 +87,7 @@ export const getAIProcessingConsent = (token: string) =>
 export const grantAIProcessingConsent = (token: string) =>
   request<AIProcessingConsent>("/auth/ai-processing-consent", token, { method: "POST" });
 export const revokeAIProcessingConsent = (token: string) =>
-  request<AIProcessingConsent>("/auth/ai-processing-consent", token, { method: "DELETE" });
+  request<AccountDeletionResult>("/auth/ai-processing-consent", token, { method: "DELETE" });
 export const publishPost = (
   token: string,
   payload: {
@@ -98,7 +99,8 @@ export const publishPost = (
 ) =>
   request<{ results: PublicationResult[] }>("/publications", token, { method: "POST", body: JSON.stringify(payload) });
 export const disconnectInstagram = (token: string) => request("/api/instagram/connection", token, { method: "DELETE" });
-export const deleteAccount = (token: string) => request("/auth/account", token, { method: "DELETE" });
+export const deleteAccount = (token: string) =>
+  request<AccountDeletionResult>("/auth/account", token, { method: "DELETE" });
 export async function connectInstagram(token: string): Promise<void> {
   const result = await request<{ authorization_url: string }>("/api/instagram/connect/start", token, {
     method: "POST",

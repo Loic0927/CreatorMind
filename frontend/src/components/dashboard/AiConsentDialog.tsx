@@ -29,7 +29,7 @@ export function AiConsentDialog({
         aria-labelledby="ai-consent-title"
         className="w-full max-w-lg rounded-3xl bg-surface p-6 shadow-float sm:p-8"
       >
-        <p className="text-xs font-black uppercase tracking-[.12em] text-primary-hover">Optional AI features</p>
+        <p className="text-xs font-black uppercase tracking-[.12em] text-primary-hover">Required AI processing</p>
         <h2 id="ai-consent-title" className="mt-2 text-2xl font-black text-ink">
           Review AI data use
         </h2>
@@ -40,11 +40,11 @@ export function AiConsentDialog({
         <p className="mt-4 text-sm font-bold text-ink">This can include:</p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-ink-soft">
           <li>post media and captions;</li>
-          <li>audience comment text; and</li>
+          <li>Instagram comment text where comment analysis is enabled; and</li>
           <li>performance facts about your posts.</li>
         </ul>
         <p className="mt-4 text-sm leading-6 text-ink-soft">
-          AI processing runs only after you accept this notice and request an AI-powered feature.
+          Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing account in Settings.
         </p>
         <p className="mt-3 text-sm text-ink-soft">
           <Link href="/privacy" className="font-bold text-primary-hover underline underline-offset-2">

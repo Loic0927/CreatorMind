@@ -2125,6 +2125,11 @@
       },
       "VerifyCodeRequest": {
         "properties": {
+          "age_16_confirmed": {
+            "default": false,
+            "title": "Age 16 Confirmed",
+            "type": "boolean"
+          },
           "ai_processing_consent": {
             "default": false,
             "title": "Ai Processing Consent",
@@ -2148,10 +2153,32 @@
             "title": "Intent",
             "type": "string"
           },
+          "privacy_policy_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Version"
+          },
           "privacy_terms_accepted": {
             "default": false,
             "title": "Privacy Terms Accepted",
             "type": "boolean"
+          },
+          "terms_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terms Version"
           }
         },
         "required": [
@@ -3341,6 +3368,9 @@
             },
             "description": "Successful Response"
           },
+          "202": {
+            "description": "Account closed; private media cleanup pending"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -3613,6 +3643,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "description": "Account closed; private media cleanup pending"
           },
           "422": {
             "content": {

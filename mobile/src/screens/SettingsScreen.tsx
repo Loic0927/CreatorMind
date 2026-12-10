@@ -94,7 +94,7 @@ export function SettingsScreen({
   const confirmDelete = () =>
     Alert.alert(
       "Delete PostBridge account?",
-      "This permanently deletes your account, connected Instagram data, tracking history and analyses.",
+      "This closes your Post Bridge account. Posts already published to social platforms are not removed.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -102,9 +102,12 @@ export function SettingsScreen({
           style: "destructive",
           onPress: async () => {
             try {
-              await deleteAccount(accessToken);
+              const result = await deleteAccount(accessToken);
               await clearSession();
               onAccountDeleted();
+              if (!result.deleted) {
+                Alert.alert("Account closed", "Cloud media cleanup is pending and will be retried automatically.");
+              }
             } catch (e) {
               setError(e instanceof Error ? e.message : "Account deletion failed.");
             }

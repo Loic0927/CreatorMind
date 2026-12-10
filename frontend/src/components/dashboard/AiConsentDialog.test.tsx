@@ -14,7 +14,7 @@ describe("AiConsentDialog", () => {
     expect(screen.getByRole("dialog", { name: "Review AI data use" })).toBeInTheDocument();
     expect(screen.getByText(/Google Gemini API/i)).toBeInTheDocument();
     expect(screen.getByText(/post media and captions/i)).toBeInTheDocument();
-    expect(screen.getByText(/audience comment text/i)).toBeInTheDocument();
+    expect(screen.getByText(/Instagram comment text where comment analysis is enabled/i)).toBeInTheDocument();
     expect(screen.getByText(/performance facts/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Accept" }));

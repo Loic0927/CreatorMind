@@ -153,9 +153,16 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
   };
 
   const removeAccount = async () => {
-    if (!window.confirm("Permanently delete your PostBridge account and all associated data?")) return;
-    await deleteAccount(session);
-    onLogout();
+    if (!window.confirm("Delete your Post Bridge account? Posts already published to social platforms are not removed.")) return;
+    try {
+      const result = await deleteAccount(session);
+      if (!result.deleted) {
+        window.alert("Your account is closed. Cloud media cleanup is pending and will be retried automatically.");
+      }
+      onLogout();
+    } catch (reason) {
+      setError(errorMessage(reason, "Could not delete your account."));
+    }
   };
 
   const instagramLogout = async () => {

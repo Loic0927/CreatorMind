@@ -48,6 +48,33 @@ def test_private_upload_and_temporary_object_url_are_separate(monkeypatch):
     assert url == "https://objectstorage.example/p/token/n/ns/b/bucket/o/image.jpg"
 
 
+def test_upload_file_streams_to_private_bucket(monkeypatch, tmp_path):
+    dump = tmp_path / "backup.dump"
+    dump.write_bytes(b"PGDMP")
+    uploads = []
+
+    def put_object(**kwargs):
+        body = kwargs.pop("put_object_body")
+        assert not isinstance(body, (bytes, BytesIO))
+        uploads.append((kwargs, body.read(), body))
+
+    monkeypatch.setenv("OCI_NAMESPACE", "ns")
+    monkeypatch.setenv("OCI_BUCKET_NAME", "private-bucket")
+    monkeypatch.setattr(oci_object_storage, "_client", lambda: SimpleNamespace(put_object=put_object))
+
+    oci_object_storage.upload_file(dump, "database-backups/2026/12/08/backup.dump", "application/octet-stream")
+
+    [(request, payload, stream)] = uploads
+    assert request == {
+        "namespace_name": "ns",
+        "bucket_name": "private-bucket",
+        "object_name": "database-backups/2026/12/08/backup.dump",
+        "content_type": "application/octet-stream",
+    }
+    assert payload == b"PGDMP"
+    assert stream.closed
+
+
 def test_upload_with_temporary_url_uploads_once(monkeypatch):
     uploaded = []
     monkeypatch.setattr(oci_object_storage, "upload_private_bytes", lambda *args: uploaded.append(args))

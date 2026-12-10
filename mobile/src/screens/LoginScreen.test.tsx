@@ -48,6 +48,9 @@ describe("mobile Login", () => {
 
     await fireEvent.press(view.getByRole("checkbox", { name: /read and agree to the Privacy Policy/i }));
     await fireEvent.press(view.getByRole("checkbox", { name: /agree to the AI processing/i }));
+    const withoutAge = view.getByRole("button", { name: "Agree and create account" });
+    expect(withoutAge.props.accessibilityState?.disabled ?? withoutAge.props.disabled).toBeTruthy();
+    await fireEvent.press(view.getByRole("checkbox", { name: /at least 16 years old/i }));
     await fireEvent.press(view.getByRole("button", { name: "Agree and create account" }));
 
     await waitFor(() =>
@@ -55,6 +58,7 @@ describe("mobile Login", () => {
         intent: "sign_up",
         privacyTermsAccepted: true,
         aiProcessingConsent: true,
+        age16Confirmed: true,
       }),
     );
     expect(onLogin).toHaveBeenCalledWith(session);

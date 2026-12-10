@@ -43,6 +43,8 @@ describe("LoginScreen", () => {
     await user.click(screen.getByRole("checkbox", { name: /read and agree to the Privacy Policy/i }));
     expect(confirm).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: /agree to the AI processing/i }));
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /at least 16 years old/i }));
     expect(confirm).toBeEnabled();
     await user.click(confirm);
 
@@ -51,6 +53,7 @@ describe("LoginScreen", () => {
         intent: "sign_up",
         privacyTermsAccepted: true,
         aiProcessingConsent: true,
+        age16Confirmed: true,
       }),
     );
     expect(onLogin).toHaveBeenCalledWith(session);

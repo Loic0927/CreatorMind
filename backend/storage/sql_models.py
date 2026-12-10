@@ -122,6 +122,10 @@ class UserRecord(Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True, index=True)
     account_context: Mapped[str] = mapped_column(Text, nullable=False, default="")
     ai_processing_consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    privacy_policy_version: Mapped[str | None] = mapped_column(String(32))
+    terms_version: Mapped[str | None] = mapped_column(String(32))
+    legal_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    age_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -144,6 +148,14 @@ class RateLimitRecord(Base):
     key: Mapped[str] = mapped_column(String(512), primary_key=True)
     hits: Mapped[list[float]] = mapped_column(JSON, nullable=False, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AccountMediaCleanupJobRecord(Base):
+    __tablename__ = "account_media_cleanup_jobs"
+
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class AuthSessionRecord(Base):

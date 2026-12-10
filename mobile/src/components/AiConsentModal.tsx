@@ -22,7 +22,7 @@ export function AiConsentModal({
     >
       <View style={styles.backdrop}>
         <View accessibilityViewIsModal style={styles.sheet}>
-          <Text style={styles.eyebrow}>OPTIONAL AI FEATURES</Text>
+          <Text style={styles.eyebrow}>REQUIRED AI PROCESSING</Text>
           <Text accessibilityRole="header" style={styles.title}>
             Review AI data use
           </Text>
@@ -32,10 +32,10 @@ export function AiConsentModal({
           </Text>
           <Text style={styles.listTitle}>This can include:</Text>
           <Text style={styles.body}>
-            • post media and captions;{"\n"}• audience comment text; and{"\n"}• performance facts about your posts.
+            • post media and captions;{"\n"}• Instagram comment text where comment analysis is enabled; and{"\n"}• performance facts about your posts.
           </Text>
           <Text style={styles.body}>
-            AI processing runs only after you accept this notice and request an AI-powered feature.
+            Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing account in Settings.
           </Text>
           <View style={styles.actions}>
             <Pressable

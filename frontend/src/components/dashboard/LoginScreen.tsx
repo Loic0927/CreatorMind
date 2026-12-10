@@ -59,6 +59,7 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
           intent: "sign_up",
           privacyTermsAccepted: true,
           aiProcessingConsent: true,
+          age16Confirmed: true,
         }),
       );
     } catch (reason) {
@@ -197,6 +198,7 @@ function RegistrationConsentDialog({
 }) {
   const [legalAccepted, setLegalAccepted] = useState(false);
   const [aiAccepted, setAiAccepted] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
 
   return (
     <div
@@ -219,7 +221,7 @@ function RegistrationConsentDialog({
           Privacy, Terms & AI processing
         </h2>
         <p className="mt-3 text-sm leading-6 text-ink-soft">
-          Please review these notices on this page. Your account is not created until you confirm both choices below.
+          Please review these notices on this page. Your account is not created until you confirm all three statements below.
         </p>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -252,9 +254,9 @@ function RegistrationConsentDialog({
         <article className="mt-4 rounded-2xl border border-line bg-[#f7f9ff] p-4">
           <h3 className="font-black text-ink">AI processing</h3>
           <p className="mt-2 text-sm leading-6 text-ink-soft">
-            To create captions, summaries, comment summaries, and suggestions, PostBridge may send relevant post media,
-            captions, audience comment text, and performance facts to Google Gemini. Do not submit data you are not
-            allowed to share.
+            Google Gemini processing is required to create an account. Post Bridge sends relevant media, captions and
+            performance data to Gemini for captions and insights. Instagram comment text is used only where comment
+            analysis is enabled. Do not submit data you are not allowed to share.
           </p>
         </article>
 
@@ -277,6 +279,10 @@ function RegistrationConsentDialog({
             />
             <span>I agree to the AI processing described above, including processing by Google Gemini.</span>
           </label>
+          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-line p-4 text-sm font-bold text-ink">
+            <input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} />
+            <span>I confirm that I am at least 16 years old.</span>
+          </label>
         </div>
 
         {error ? (
@@ -295,7 +301,7 @@ function RegistrationConsentDialog({
           </button>
           <button
             type="button"
-            disabled={busy || !legalAccepted || !aiAccepted}
+            disabled={busy || !legalAccepted || !aiAccepted || !ageConfirmed}
             onClick={() => void onConfirm()}
             className="min-h-12 rounded-xl bg-gradient-to-r from-[#4f8cff] to-[#7553ff] px-6 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50"
           >

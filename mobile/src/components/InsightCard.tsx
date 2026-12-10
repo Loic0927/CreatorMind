@@ -56,7 +56,7 @@ export function InsightCard({ data, onOpen, onConsent }: {
         <Text style={styles.muted}>Your insight is being prepared.</Text>
       ) : (
         <>
-          <Text style={styles.muted}>Enable optional AI processing to receive an insight.</Text>
+          <Text style={styles.muted}>AI processing consent is required for insights.</Text>
           <Pressable accessibilityRole="button" onPress={onConsent} style={styles.consent}>
             <Text style={styles.consentText}>Review AI data use</Text>
           </Pressable>

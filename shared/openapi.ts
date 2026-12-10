@@ -1460,6 +1460,11 @@ export interface components {
         /** VerifyCodeRequest */
         VerifyCodeRequest: {
             /**
+             * Age 16 Confirmed
+             * @default false
+             */
+            age_16_confirmed: boolean;
+            /**
              * Ai Processing Consent
              * @default false
              */
@@ -1474,11 +1479,15 @@ export interface components {
              * @enum {string}
              */
             intent: "sign_in" | "sign_up";
+            /** Privacy Policy Version */
+            privacy_policy_version?: string | null;
             /**
              * Privacy Terms Accepted
              * @default false
              */
             privacy_terms_accepted: boolean;
+            /** Terms Version */
+            terms_version?: string | null;
         };
     };
     responses: never;
@@ -2229,6 +2238,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description Account closed; private media cleanup pending */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -2467,6 +2483,13 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Account closed; private media cleanup pending */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

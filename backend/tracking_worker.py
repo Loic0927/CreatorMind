@@ -245,6 +245,9 @@ def run_loop(poll_seconds: int, new_media_seconds: int, health_file: str):  # pr
         try:
             current = time.monotonic()
             detect = current >= next_detection
+            from backend.services.account_media_cleanup import retry_due_media_cleanup
+
+            retry_due_media_cleanup()
             run_once(detect=detect)
             if detect:
                 next_detection = current + new_media_seconds

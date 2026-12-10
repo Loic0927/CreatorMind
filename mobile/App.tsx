@@ -191,6 +191,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [registrationVisible, setRegistrationVisible] = useState(false);
   const [legalAccepted, setLegalAccepted] = useState(false);
   const [aiAccepted, setAiAccepted] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
 
   const openUrl = (url: string) => {
     void WebBrowser.openBrowserAsync(url).catch(() => Alert.alert("Could not open this page", "Try again later."));
@@ -203,6 +204,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
     setRegistrationVisible(false);
     setLegalAccepted(false);
     setAiAccepted(false);
+    setAgeConfirmed(false);
   };
   const submit = async () => {
     if (!email.includes("@")) return Alert.alert("Enter a valid email");
@@ -230,7 +232,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
     }
   };
   const completeRegistration = async () => {
-    if (!legalAccepted || !aiAccepted) return;
+    if (!legalAccepted || !aiAccepted || !ageConfirmed) return;
     setBusy(true);
     try {
       onLogin(
@@ -238,6 +240,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           intent: "sign_up",
           privacyTermsAccepted: true,
           aiProcessingConsent: true,
+          age16Confirmed: true,
         }),
       );
     } catch (reason) {
@@ -363,7 +366,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 Privacy, Terms & AI processing
               </Text>
               <Text style={styles.registrationBody}>
-                Review these notices here. Your account is not created until you confirm both choices below.
+                Review these notices here. Your account is not created until you confirm all three statements below.
               </Text>
               <View style={styles.registrationNotice}>
                 <Text style={styles.registrationNoticeTitle}>Privacy</Text>
@@ -388,8 +391,9 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
               <View style={styles.registrationNotice}>
                 <Text style={styles.registrationNoticeTitle}>AI processing</Text>
                 <Text style={styles.registrationBody}>
-                  For captions, summaries, comment summaries, and suggestions, PostBridge may send relevant post media,
-                  captions, audience comments, and performance facts to Google Gemini.
+                  Google Gemini processing is required to register. Post Bridge sends relevant media, captions and
+                  performance data for captions and insights. Instagram comment text is used only where comment analysis
+                  is enabled.
                 </Text>
               </View>
               <ConsentRow
@@ -402,6 +406,11 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 label="I agree to the AI processing described above, including processing by Google Gemini."
                 onPress={() => setAiAccepted((value) => !value)}
               />
+              <ConsentRow
+                checked={ageConfirmed}
+                label="I confirm that I am at least 16 years old."
+                onPress={() => setAgeConfirmed((value) => !value)}
+              />
               <View style={styles.registrationActions}>
                 <Pressable
                   accessibilityRole="button"
@@ -413,12 +422,12 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={busy || !legalAccepted || !aiAccepted}
+                  disabled={busy || !legalAccepted || !aiAccepted || !ageConfirmed}
                   onPress={() => void completeRegistration()}
                   style={[
                     styles.registrationButton,
                     styles.registrationConfirm,
-                    (busy || !legalAccepted || !aiAccepted) && styles.loginButtonDisabled,
+                    (busy || !legalAccepted || !aiAccepted || !ageConfirmed) && styles.loginButtonDisabled,
                   ]}
                 >
                   <Text style={styles.registrationConfirmText}>{busy ? "Creating…" : "Agree and create account"}</Text>

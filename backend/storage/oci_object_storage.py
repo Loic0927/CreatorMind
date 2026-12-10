@@ -3,6 +3,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 
@@ -57,6 +58,19 @@ def upload_private_bytes(body: bytes, object_name: str, content_type: str) -> No
     """Upload bytes without changing the bucket's private visibility."""
     target = _bucket()
     _client().put_object(**target, object_name=object_name, put_object_body=BytesIO(body), content_type=content_type)
+
+
+def upload_file(path: Path, object_name: str, content_type: str) -> None:
+    """Stream a local file to the private bucket without buffering it in memory."""
+    target = _bucket()
+    client = _client()
+    with path.open("rb") as body:
+        client.put_object(
+            **target,
+            object_name=object_name,
+            put_object_body=body,
+            content_type=content_type,
+        )
 
 
 def upload_bytes_with_temporary_read_url(

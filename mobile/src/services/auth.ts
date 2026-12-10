@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { PRIVACY_POLICY_VERSION, TERMS_VERSION } from "../../../shared/legal";
 import { API_BASE_URL } from "../config/environment";
 import type { AuthIntent, Session } from "../types";
 
@@ -53,6 +54,7 @@ export async function verifyLoginCode(
     intent?: AuthIntent;
     privacyTermsAccepted?: boolean;
     aiProcessingConsent?: boolean;
+    age16Confirmed?: boolean;
   } = {},
 ): Promise<Session> {
   const result = await json<{ access_token: string; expires_at: string; user: Session["user"] }>("/auth/verify-code", {
@@ -63,6 +65,11 @@ export async function verifyLoginCode(
       intent: options.intent ?? "sign_in",
       privacy_terms_accepted: options.privacyTermsAccepted ?? false,
       ai_processing_consent: options.aiProcessingConsent ?? false,
+      ...(options.intent === "sign_up" && {
+        age_16_confirmed: options.age16Confirmed ?? false,
+        privacy_policy_version: PRIVACY_POLICY_VERSION,
+        terms_version: TERMS_VERSION,
+      }),
     }),
   });
   const session: Session = { accessToken: result.access_token, expiresAt: result.expires_at, user: result.user };

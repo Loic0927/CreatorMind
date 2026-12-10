@@ -282,7 +282,7 @@ function InsightCard({ data, onOpen, onConsent }: {
         <p className="mt-3 text-[15px] leading-5 text-muted">Your insight is being prepared.</p>
       ) : (
         <>
-          <p className="mt-3 text-[15px] leading-5 text-muted">Enable optional AI processing to receive an insight.</p>
+          <p className="mt-3 text-[15px] leading-5 text-muted">AI processing consent is required for insights.</p>
           <button type="button" onClick={onConsent}
             className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover">
             Review AI data use

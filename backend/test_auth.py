@@ -14,7 +14,6 @@ from backend.auth_api import (
     account_context,
     ai_processing_consent,
     delete_account,
-    grant_ai_processing_consent,
     request_code,
     revoke_ai_processing_consent,
     save_account_context,
@@ -22,11 +21,9 @@ from backend.auth_api import (
 )
 from backend.services.account_context import suggest_context_from_posts
 from backend.storage import json_store, token_store
-from backend.storage.content_repository import get_content_repository
 from backend.storage.database import engine_for_url, session_factory_for_url
 from backend.storage.instagram_repository import delete_local_user_data
 from backend.storage.models import (
-    InsightTextCache,
     InstagramAccount,
     InstagramComment,
     InstagramInsightSnapshot,
@@ -81,14 +78,15 @@ def auth_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def signup_request(email: str, code: str, **overrides) -> VerifyCodeRequest:
-    return VerifyCodeRequest(
-        email=email,
-        code=code,
-        intent="sign_up",
-        privacy_terms_accepted=True,
-        ai_processing_consent=True,
+    fields = {
+        "privacy_terms_accepted": True,
+        "ai_processing_consent": True,
+        "age_16_confirmed": True,
+        "privacy_policy_version": "2026-12-08",
+        "terms_version": "2026-12-08",
         **overrides,
-    )
+    }
+    return VerifyCodeRequest(email=email, code=code, intent="sign_up", **fields)
 
 
 def request_signup_code(email: str) -> dict:
@@ -106,6 +104,28 @@ def test_email_code_creates_a_reusable_cross_client_session(auth_database):
     assert identity.id == verified["user"]["id"]
     assert verified["user"]["ai_processing_consented"] is True
     assert verified["user"]["ai_processing_consented_at"]
+    with auth_database() as session:
+        record = session.get(UserRecord, identity.id)
+        assert record.privacy_policy_version == record.terms_version == "2026-12-08"
+        assert record.legal_accepted_at == record.age_confirmed_at == record.created_at
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"age_16_confirmed": False}, "age_confirmation_required"),
+        ({"terms_version": "old"}, "legal_version_mismatch"),
+        ({"privacy_policy_version": None}, "legal_version_mismatch"),
+        ({"ai_processing_consent": False}, "registration_consent_required"),
+    ],
+)
+def test_signup_rejects_missing_or_stale_declarations(auth_database, fields, error):
+    email = "signup@example.test"
+    code = request_signup_code(email)["development_code"]
+    with pytest.raises(HTTPException) as rejected:
+        verify_code(signup_request(email, code, **fields))
+    assert rejected.value.detail["code"] == error
+    verify_code(signup_request(email, code))
 
 
 def test_signup_requires_legal_and_ai_consent_before_creating_user(auth_database):
@@ -141,44 +161,56 @@ def test_sign_in_and_sign_up_are_distinct_flows(auth_database, monkeypatch):
     assert signed_in["user"]["email"] == "member@example.test"
 
 
-def test_ai_processing_consent_is_explicit_and_revocation_clears_text_cache(auth_database):
+def test_ai_processing_withdrawal_closes_account(auth_database, monkeypatch):
+    monkeypatch.setattr("backend.auth_api.oci_storage_enabled", lambda: False)
     code = request_signup_code("consent@example.test")["development_code"]
     verified = verify_code(signup_request("consent@example.test", code))
     user = auth.authenticate_token(verified["access_token"])
 
     assert ai_processing_consent(user)["ai_processing_consented"] is True
-    revoke_ai_processing_consent(user, BackgroundTasks())
-    assert ai_processing_consent(user)["ai_processing_consented"] is False
-    background_tasks = BackgroundTasks()
-    granted = grant_ai_processing_consent(user, background_tasks)
-    assert granted["ai_processing_consented"] is True
-    assert granted["ai_processing_consented_at"]
-    assert len(background_tasks.tasks) == 1
-    assert background_tasks.tasks[0].args == (user.id,)
+    assert revoke_ai_processing_consent(user) == {"deleted": True}
+    with pytest.raises(HTTPException) as rejected:
+        auth.authenticate_token(verified["access_token"])
+    assert rejected.value.status_code == 401
 
-    now = datetime.now(UTC)
-    repository = get_content_repository()
-    repository.upsert_text_cache(
-        InsightTextCache(
-            id="consent-cache",
-            user_id=user.id,
-            tracked_post_id=None,
-            cache_key="next-post",
-            input_hash="x" * 64,
-            text="Cached text",
-            model_name="test",
-            created_at=now,
-            updated_at=now,
-        )
-    )
-    assert repository.get_text_cache(user.id, "next-post") is not None
 
-    revoke_tasks = BackgroundTasks()
-    revoked = revoke_ai_processing_consent(user, revoke_tasks)
-    assert revoked == {"ai_processing_consented": False, "ai_processing_consented_at": None}
-    assert repository.get_text_cache(user.id, "next-post") is None
-    assert len(revoke_tasks.tasks) == 1
-    assert revoke_tasks.tasks[0].args == (user.id,)
+def test_cloud_cleanup_failure_returns_202_and_retries(auth_database, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.auth_api import router
+    from backend.services import account_media_cleanup
+    from backend.storage.sql_models import AccountMediaCleanupJobRecord
+
+    monkeypatch.setattr("backend.auth_api.oci_storage_enabled", lambda: True)
+    code = request_signup_code("cleanup@example.test")["development_code"]
+    verified = verify_code(signup_request("cleanup@example.test", code))
+    user_id = verified["user"]["id"]
+    calls = []
+
+    def cleanup(prefix):
+        calls.append(prefix)
+        if len(calls) == 2:
+            raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(account_media_cleanup, "delete_private_prefix", cleanup)
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {verified['access_token']}"}
+    result = client.delete("/auth/account", headers=headers)
+    assert result.status_code == 202
+    assert result.json() == {"deleted": False, "status": "pending"}
+    assert client.get("/auth/session", headers=headers).status_code == 401
+
+    with auth_database.begin() as session:
+        job = session.get(AccountMediaCleanupJobRecord, user_id)
+        assert job.attempts == 1
+        job.next_attempt_at = datetime.now(UTC) - timedelta(minutes=1)
+    account_media_cleanup.retry_due_media_cleanup()
+    with auth_database() as session:
+        assert session.get(AccountMediaCleanupJobRecord, user_id) is None
+    assert calls == [f"draft-assets/{user_id}/", f"publication-assets/{user_id}/"] * 2
 
 
 def test_login_code_cannot_be_replayed(auth_database):
@@ -359,6 +391,7 @@ def test_reviewer_login_rejects_a_wrong_code_and_keeps_existing_rate_limits(auth
 
 def test_delete_account_removes_all_sql_records_with_foreign_keys_enabled(auth_database, monkeypatch):
     monkeypatch.setenv("POSTBRIDGE_MEDIA_STORAGE", "local")
+    monkeypatch.setattr("backend.services.account_media_cleanup.delete_private_prefix", lambda _prefix: 1)
     requested = request_signup_code("delete@example.test")
     verified = verify_code(signup_request("delete@example.test", requested["development_code"]))
     user = auth.authenticate_token(verified["access_token"])

@@ -1,8 +1,9 @@
 import logging
 import os
+from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
@@ -26,6 +27,7 @@ from backend.services.account_context import (
     serialize_account_context,
     suggest_context_from_posts,
 )
+from backend.services.account_media_cleanup import complete_media_cleanup
 from backend.services.email_login import (
     EmailDeliveryError,
     reviewer_login_code_matches,
@@ -33,10 +35,10 @@ from backend.services.email_login import (
     send_login_code,
 )
 from backend.services.instagram_sync import request_account_sync
-from backend.storage.content_repository import get_content_repository
 from backend.storage.database import session_factory
-from backend.storage.oci_object_storage import delete_private_prefix, oci_storage_enabled
+from backend.storage.oci_object_storage import oci_storage_enabled
 from backend.storage.sql_models import (
+    AccountMediaCleanupJobRecord,
     AIGenerationLogRecord,
     AuthSessionRecord,
     InsightTextCacheRecord,
@@ -72,6 +74,13 @@ class VerifyCodeRequest(BaseModel):
     intent: Literal["sign_in", "sign_up"] = "sign_in"
     privacy_terms_accepted: bool = False
     ai_processing_consent: bool = False
+    age_16_confirmed: bool = False
+    privacy_policy_version: str | None = None
+    terms_version: str | None = None
+
+
+PRIVACY_POLICY_VERSION = "2026-12-08"
+TERMS_VERSION = "2026-12-08"
 
 
 class AccountContextRequest(BaseModel):
@@ -143,6 +152,22 @@ def verify_code(payload: VerifyCodeRequest, background_tasks: BackgroundTasks = 
                 "message": "Accept the Privacy Policy, Terms, and AI processing notice to create an account.",
             },
         )
+    legal_versions = None
+    if payload.intent == "sign_up":
+        if not payload.age_16_confirmed:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "age_confirmation_required", "message": "Confirm that you are at least 16 years old."},
+            )
+        legal_versions = (PRIVACY_POLICY_VERSION, TERMS_VERSION)
+        if (payload.privacy_policy_version, payload.terms_version) != legal_versions:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "legal_version_mismatch",
+                    "message": "Update or reload Post Bridge and review the current Privacy Policy and Terms.",
+                },
+            )
     reviewer_login = reviewer_login_enabled_for(email)
     if reviewer_login:
         logger.info("review_login_verification_attempted email=%s", email)
@@ -151,6 +176,7 @@ def verify_code(payload: VerifyCodeRequest, background_tasks: BackgroundTasks = 
         payload.code,
         intent=payload.intent,
         ai_processing_consent=payload.ai_processing_consent,
+        legal_versions=legal_versions,
         reviewer_code_match=reviewer_login_code_matches(payload.code) if reviewer_login else None,
     )
     if reviewer_login:
@@ -190,20 +216,14 @@ def grant_ai_processing_consent(
     return _consent_payload(user.id)
 
 
-@router.delete("/ai-processing-consent")
+@router.delete(
+    "/ai-processing-consent", responses={202: {"description": "Account closed; private media cleanup pending"}}
+)
 def revoke_ai_processing_consent(
     user: AuthenticatedUser = Depends(require_user),
-    background_tasks: BackgroundTasks = None,
+    response: Response = None,
 ) -> dict:
-    set_ai_processing_consent(user.id, False)
-    get_content_repository().clear_text_cache_for_user(user.id)
-    # Rebuild only deterministic Summary text on the write side. Audience and
-    # suggestion generators themselves remain consent-gated.
-    if background_tasks is not None:
-        from backend.services.insight_refresh import refresh_cached_insights
-
-        background_tasks.add_task(refresh_cached_insights, user.id)
-    return _consent_payload(user.id)
+    return delete_account(user, response)
 
 
 @router.get("/account-context")
@@ -260,10 +280,14 @@ def logout(user: AuthenticatedUser = Depends(require_user)) -> dict:
     return {"logged_out": True}
 
 
-@router.delete("/account")
-def delete_account(user: AuthenticatedUser = Depends(require_user)) -> dict:
+@router.delete("/account", responses={202: {"description": "Account closed; private media cleanup pending"}})
+def delete_account(user: AuthenticatedUser = Depends(require_user), response: Response = None) -> dict:
     factory = session_factory()
     with factory.begin() as session:
+        account = session.scalar(select(UserRecord).where(UserRecord.id == user.id).with_for_update())
+        has_media = session.scalar(select(MediaAssetRecord.id).where(MediaAssetRecord.user_id == user.id).limit(1))
+        if account is not None and (oci_storage_enabled() or has_media is not None):
+            session.add(AccountMediaCleanupJobRecord(user_id=user.id, attempts=0, next_attempt_at=datetime.now(UTC)))
         tracked_ids = list(session.scalars(select(TrackedPostRecord.id).where(TrackedPostRecord.user_id == user.id)))
         media_ids = set(session.scalars(select(TrackedPostRecord.media_id).where(TrackedPostRecord.user_id == user.id)))
         connection_ids = list(
@@ -309,10 +333,8 @@ def delete_account(user: AuthenticatedUser = Depends(require_user)) -> dict:
         session.execute(delete(OAuthStateRecord).where(OAuthStateRecord.user_id == user.id))
         session.execute(delete(LoginCodeRecord).where(LoginCodeRecord.email == user.email))
         session.execute(delete(UserRecord).where(UserRecord.id == user.id))
-    if oci_storage_enabled():
-        for prefix in (f"draft-assets/{user.id}/", f"publication-assets/{user.id}/"):
-            try:
-                delete_private_prefix(prefix)
-            except Exception:
-                logger.exception("account_media_cleanup_failed prefix=%s", prefix)
+    if not complete_media_cleanup(user.id):
+        if response is not None:
+            response.status_code = 202
+        return {"deleted": False, "status": "pending"}
     return {"deleted": True}

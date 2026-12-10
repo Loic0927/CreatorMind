@@ -9,7 +9,7 @@ describe("AiConsentModal", () => {
 
     expect(view.getByText(/Google Gemini API/i)).toBeTruthy();
     expect(view.getByText(/post media and captions/i)).toBeTruthy();
-    expect(view.getByText(/audience comment text/i)).toBeTruthy();
+    expect(view.getByText(/Instagram comment text where comment analysis is enabled/i)).toBeTruthy();
     expect(view.getByText(/performance facts/i)).toBeTruthy();
 
     await fireEvent.press(view.getByRole("button", { name: "Accept" }));
