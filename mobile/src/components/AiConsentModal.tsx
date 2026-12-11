@@ -32,10 +32,12 @@ export function AiConsentModal({
           </Text>
           <Text style={styles.listTitle}>This can include:</Text>
           <Text style={styles.body}>
-            • post media and captions;{"\n"}• Instagram comment text where comment analysis is enabled; and{"\n"}• performance facts about your posts.
+            • post media and captions;{"\n"}• Instagram comment text where comment analysis is enabled; and{"\n"}•
+            performance facts about your posts.
           </Text>
           <Text style={styles.body}>
-            Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing account in Settings.
+            Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing
+            account in Settings.
           </Text>
           <View style={styles.actions}>
             <Pressable

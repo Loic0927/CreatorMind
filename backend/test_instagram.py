@@ -925,14 +925,16 @@ def test_account_insights_reads_cached_suggestion_once_without_generation(monkey
 def test_account_insights_returns_structured_text_with_live_post_data(monkeypatch):
     now = datetime.now(UTC)
     items = [_api_item(str(i), now, views=100 * i) for i in range(1, 7)]
-    content = _CacheContent({
-        ("user-1", "account_insight:instagram"): SimpleNamespace(
-            prompt_version=insight_texts.INSIGHT_VERSION,
-            text='{"best":"tracked-6","weakest":["tracked-1","tracked-2"],"text":'
-                 '{"strengths":["Saved strength."],"weaknesses":["Saved contrast."],'
-                 '"next_post_plan":["Saved recipe."]}}',
-        )
-    })
+    content = _CacheContent(
+        {
+            ("user-1", "account_insight:instagram"): SimpleNamespace(
+                prompt_version=insight_texts.INSIGHT_VERSION,
+                text='{"best":"tracked-6","weakest":["tracked-1","tracked-2"],"text":'
+                '{"strengths":["Saved strength."],"weaknesses":["Saved contrast."],'
+                '"next_post_plan":["Saved recipe."]}}',
+            )
+        }
+    )
     items[-1]["media"].thumbnail_url = "https://example.test/latest.jpg"
     monkeypatch.setattr(instagram_api, "stored_connection", lambda _: None)
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)

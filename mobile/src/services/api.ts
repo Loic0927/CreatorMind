@@ -54,8 +54,7 @@ export const getInstagramMedia = (token: string) =>
   request<{ status: string; items: InstagramMedia[] }>("/api/instagram/media", token);
 export const getTikTokConnection = (token: string) => request<TikTokConnection>("/api/tiktok/connection", token);
 export const getTikTokMedia = (token: string) => request<{ items: TikTokMedia[] }>("/api/tiktok/media", token);
-export const getTikTokTrackedPosts = (token: string) =>
-  request<TikTokTrackedList>("/api/tiktok/tracked", token);
+export const getTikTokTrackedPosts = (token: string) => request<TikTokTrackedList>("/api/tiktok/tracked", token);
 export const getTikTokTrackedPost = (token: string, id: string) =>
   request<TikTokTrackedPost>(`/api/tiktok/tracked/${encodeURIComponent(id)}`, token);
 export const trackTikTokPost = (token: string, videoId: string) =>

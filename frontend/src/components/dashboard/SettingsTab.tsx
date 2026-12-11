@@ -153,7 +153,10 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
   };
 
   const removeAccount = async () => {
-    if (!window.confirm("Delete your Post Bridge account? Posts already published to social platforms are not removed.")) return;
+    if (
+      !window.confirm("Delete your Post Bridge account? Posts already published to social platforms are not removed.")
+    )
+      return;
     try {
       const result = await deleteAccount(session);
       if (!result.deleted) {

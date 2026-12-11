@@ -68,7 +68,10 @@ export function TikTokInsightsScreen({
     if (data.insight_status !== "pending") return;
     const timer = setInterval(() => void load(), 4000);
     const stop = setTimeout(() => clearInterval(timer), 60000);
-    return () => { clearInterval(timer); clearTimeout(stop); };
+    return () => {
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
   }, [data.insight_status, load]);
 
   const sorted = useMemo(() => {
@@ -174,11 +177,20 @@ export function TikTokInsightsScreen({
               ))}
             </View>
           ) : null}
-          <InsightCard data={data} onConsent={() => setConsentOpen(true)} onOpen={(id) => {
-            const post = items.find((item) => item.id === id);
-            if (post) onOpen(post);
-          }} />
-          <AiConsentModal visible={consentOpen} busy={savingConsent} onAccept={acceptConsent} onNotNow={() => setConsentOpen(false)} />
+          <InsightCard
+            data={data}
+            onConsent={() => setConsentOpen(true)}
+            onOpen={(id) => {
+              const post = items.find((item) => item.id === id);
+              if (post) onOpen(post);
+            }}
+          />
+          <AiConsentModal
+            visible={consentOpen}
+            busy={savingConsent}
+            onAccept={acceptConsent}
+            onNotNow={() => setConsentOpen(false)}
+          />
           <View style={styles.card}>
             <View style={styles.postsHeader}>
               <Text style={styles.section}>Posts</Text>

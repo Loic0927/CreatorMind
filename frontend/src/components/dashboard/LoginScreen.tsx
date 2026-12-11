@@ -221,7 +221,8 @@ function RegistrationConsentDialog({
           Privacy, Terms & AI processing
         </h2>
         <p className="mt-3 text-sm leading-6 text-ink-soft">
-          Please review these notices on this page. Your account is not created until you confirm all three statements below.
+          Please review these notices on this page. Your account is not created until you confirm all three statements
+          below.
         </p>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">

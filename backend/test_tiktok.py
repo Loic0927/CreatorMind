@@ -471,9 +471,15 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
     user = SimpleNamespace(id="user-1")
     published = int((datetime.now(UTC) - timedelta(days=2)).timestamp())
     for i in range(1, 7):
-        tiktok_environment.track_post(user.id, {
-            "id": f"video-{i}", "create_time": published, "view_count": i * 100, "like_count": i,
-        })
+        tiktok_environment.track_post(
+            user.id,
+            {
+                "id": f"video-{i}",
+                "create_time": published,
+                "view_count": i * 100,
+                "like_count": i,
+            },
+        )
     locked = tiktok_api.tracked_posts(user=user)
     assert locked["insight_status"] == "consent_required"
     assert locked["next_post_suggestion"] is None
@@ -483,12 +489,17 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
     assert pending["insight"] is None
 
     insight_texts.build_account_insight(
-        user.id, "tiktok", insight_texts.tiktok_insight_posts(tiktok_environment.tracked_posts(user.id)),
-        generate=True, generator=lambda _: json.dumps({
-            "strengths": ["Most views.", "Most likes."],
-            "weaknesses": ["Both weaker videos had fewer views than the best."],
-            "next_post_plan": ["Keep the same hook and format.", "Test a short question in the caption."],
-        }),
+        user.id,
+        "tiktok",
+        insight_texts.tiktok_insight_posts(tiktok_environment.tracked_posts(user.id)),
+        generate=True,
+        generator=lambda _: json.dumps(
+            {
+                "strengths": ["Most views.", "Most likes."],
+                "weaknesses": ["Both weaker videos had fewer views than the best."],
+                "next_post_plan": ["Keep the same hook and format.", "Test a short question in the caption."],
+            }
+        ),
     )
 
     def forbidden(*args, **kwargs):

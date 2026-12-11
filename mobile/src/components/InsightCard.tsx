@@ -2,7 +2,11 @@ import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import type { InsightFields, InsightPost } from "../types";
 import { colors } from "../theme/colors";
 
-export function InsightCard({ data, onOpen, onConsent }: {
+export function InsightCard({
+  data,
+  onOpen,
+  onConsent,
+}: {
   data?: InsightFields | null;
   onOpen: (id: string) => void;
   onConsent: () => void;
@@ -13,8 +17,13 @@ export function InsightCard({ data, onOpen, onConsent }: {
   if (!insight && !legacy && status !== "pending" && status !== "consent_required") return null;
 
   const thumbnail = (post: InsightPost, label: string) => (
-    <Pressable key={post.tracked_post_id} accessibilityRole="button" accessibilityLabel={label}
-      onPress={() => onOpen(post.tracked_post_id)} style={styles.thumbnail}>
+    <Pressable
+      key={post.tracked_post_id}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => onOpen(post.tracked_post_id)}
+      style={styles.thumbnail}
+    >
       {post.thumbnail_url ? <Image source={{ uri: post.thumbnail_url }} style={styles.image} /> : null}
     </Pressable>
   );
@@ -28,25 +37,31 @@ export function InsightCard({ data, onOpen, onConsent }: {
 
   return (
     <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.title}>Insight</Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        Insight
+      </Text>
       {insight ? (
         <>
           <View>
-            <Text accessibilityRole="header" style={styles.section}>Outstanding post</Text>
-            <View style={styles.thumbnails}>
-              {thumbnail(insight.best_post, "Open best post")}
-            </View>
+            <Text accessibilityRole="header" style={styles.section}>
+              Outstanding post
+            </Text>
+            <View style={styles.thumbnails}>{thumbnail(insight.best_post, "Open best post")}</View>
             {bullets(insight.strengths)}
           </View>
           <View>
-            <Text accessibilityRole="header" style={styles.section}>Need improvement</Text>
+            <Text accessibilityRole="header" style={styles.section}>
+              Need improvement
+            </Text>
             <View style={styles.thumbnails}>
               {insight.weakest_posts.map((post, index) => thumbnail(post, `Open weaker post ${index + 1}`))}
             </View>
             {bullets(insight.weaknesses)}
           </View>
           <View>
-            <Text accessibilityRole="header" style={styles.section}>Next post recipe</Text>
+            <Text accessibilityRole="header" style={styles.section}>
+              Next post recipe
+            </Text>
             {bullets(insight.next_post_plan)}
           </View>
         </>
@@ -67,7 +82,14 @@ export function InsightCard({ data, onOpen, onConsent }: {
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, gap: 12 },
+  card: {
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+    gap: 12,
+  },
   title: { color: colors.ink, fontSize: 20, fontWeight: "900" },
   section: { color: colors.ink, fontSize: 14, fontWeight: "900", marginBottom: 4 },
   body: { color: colors.ink, lineHeight: 21 },

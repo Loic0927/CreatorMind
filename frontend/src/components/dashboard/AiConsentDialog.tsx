@@ -44,7 +44,8 @@ export function AiConsentDialog({
           <li>performance facts about your posts.</li>
         </ul>
         <p className="mt-4 text-sm leading-6 text-ink-soft">
-          Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing account in Settings.
+          Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing
+          account in Settings.
         </p>
         <p className="mt-3 text-sm text-ink-soft">
           <Link href="/privacy" className="font-bold text-primary-hover underline underline-offset-2">

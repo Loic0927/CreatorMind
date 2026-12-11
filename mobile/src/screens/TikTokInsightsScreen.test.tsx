@@ -9,13 +9,20 @@ jest.mock("../services/api", () => ({
 
 it("renders the structured Insight and opens the best post", async () => {
   const post = { id: "best", video_id: "best", caption: "Caption", created_at: "2026-12-01", views: 1200 };
-  const thumbnail = { tracked_post_id: "best", thumbnail_url: "https://example.test/best.jpg", published_at: "2026-12-01" };
+  const thumbnail = {
+    tracked_post_id: "best",
+    thumbnail_url: "https://example.test/best.jpg",
+    published_at: "2026-12-01",
+  };
   jest.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({
-    items: [post], insight_status: "ready", next_post_suggestion: "Old suggestion",
+    items: [post],
+    insight_status: "ready",
+    next_post_suggestion: "Old suggestion",
     insight: {
       best_post: { ...thumbnail, headline_metric: { label: "Views", value: 1200 } },
       weakest_posts: [{ ...thumbnail, tracked_post_id: "weak" }],
-      strengths: ["Clear opening."], weaknesses: ["The weaker post had a slower opening."],
+      strengths: ["Clear opening."],
+      weaknesses: ["The weaker post had a slower opening."],
       next_post_plan: ["Try a more direct caption."],
     },
   });

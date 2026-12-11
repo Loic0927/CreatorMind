@@ -431,7 +431,9 @@ def _refresh_stale_tiktok_metrics(user_id: str) -> None:
 
 @router.post("/tracked")
 def track_post(
-    payload: TikTokTrackRequest, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
+    payload: TikTokTrackRequest,
+    user: AuthenticatedUser = Depends(require_user),
+    background_tasks: BackgroundTasks = None,
 ) -> dict:
     connection_value = active_connection(user.id)
     try:

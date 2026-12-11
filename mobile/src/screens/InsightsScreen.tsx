@@ -94,7 +94,10 @@ function InstagramInsightsScreen({
     if (data?.insight_status !== "pending") return;
     const timer = setInterval(() => void load(), 4000);
     const stop = setTimeout(() => clearInterval(timer), 60000);
-    return () => { clearInterval(timer); clearTimeout(stop); };
+    return () => {
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
   }, [data?.insight_status, load]);
 
   const posts = useMemo(() => {

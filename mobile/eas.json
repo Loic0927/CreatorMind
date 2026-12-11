@@ -18,7 +18,13 @@
       "distribution": "internal"
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "environment": "production",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.postbridge.dev",
+        "EXPO_PUBLIC_API_ENV": "production",
+        "EXPO_PUBLIC_CAPTION_MODE": "api"
+      }
     }
   },
   "submit": {

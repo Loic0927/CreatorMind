@@ -76,7 +76,10 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
     if (platform !== "Instagram" || data?.insight_status !== "pending") return;
     const timer = window.setInterval(() => void load(), 4000);
     const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
-    return () => { window.clearInterval(timer); window.clearTimeout(stop); };
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
   }, [data?.insight_status, load, platform]);
 
   const posts = useMemo(() => {
@@ -152,9 +155,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
               {data.highlights.map((item) => (
                 <button key={item.label} onClick={() => onOpen(item.tracked_post_id)} className="h-full text-left">
                   <Card compact className="h-full">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">
-                      {item.label}
-                    </p>
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">{item.label}</p>
                     <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
                       {item.thumbnail_url ? (
                         <img
@@ -239,7 +240,11 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
   );
 }
 
-function InsightCard({ data, onOpen, onConsent }: {
+function InsightCard({
+  data,
+  onOpen,
+  onConsent,
+}: {
   data: InsightFields;
   onOpen: (id: string) => void;
   onConsent: () => void;
@@ -248,8 +253,13 @@ function InsightCard({ data, onOpen, onConsent }: {
   const status = data.insight_status ?? data.next_post_suggestion_status;
   if (!insight && !legacy && status !== "pending" && status !== "consent_required") return null;
   const thumbnail = (post: InsightPost, label: string, size: string) => (
-    <button key={post.tracked_post_id} type="button" onClick={() => onOpen(post.tracked_post_id)} aria-label={label}
-      className={`${size} shrink-0 overflow-hidden rounded-xl bg-line-strong`}>
+    <button
+      key={post.tracked_post_id}
+      type="button"
+      onClick={() => onOpen(post.tracked_post_id)}
+      aria-label={label}
+      className={`${size} shrink-0 overflow-hidden rounded-xl bg-line-strong`}
+    >
       {post.thumbnail_url && <img src={post.thumbnail_url} alt="" className="h-full w-full object-cover" />}
     </button>
   );
@@ -258,7 +268,9 @@ function InsightCard({ data, onOpen, onConsent }: {
       <h3 className="text-sm font-black">{title}</h3>
       {thumbnails}
       <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] leading-5">
-        {entries.map((entry, index) => <li key={index}>{entry}</li>)}
+        {entries.map((entry, index) => (
+          <li key={index}>{entry}</li>
+        ))}
       </ul>
     </div>
   );
@@ -267,13 +279,22 @@ function InsightCard({ data, onOpen, onConsent }: {
       <h2 className="text-xl font-black">Insight</h2>
       {insight ? (
         <div className="mt-4 space-y-4">
-          {bullets("Outstanding post", insight.strengths, (
-            <div className="mt-2 flex gap-2">{thumbnail(insight.best_post, "Open best post", "h-[72px] w-[72px]")}</div>
-          ))}
-          {bullets("Need improvement", insight.weaknesses, (
-            <div className="mt-2 flex gap-2">{insight.weakest_posts.map((post, index) =>
-              thumbnail(post, `Open weaker post ${index + 1}`, "h-[72px] w-[72px]"))}</div>
-          ))}
+          {bullets(
+            "Outstanding post",
+            insight.strengths,
+            <div className="mt-2 flex gap-2">
+              {thumbnail(insight.best_post, "Open best post", "h-[72px] w-[72px]")}
+            </div>,
+          )}
+          {bullets(
+            "Need improvement",
+            insight.weaknesses,
+            <div className="mt-2 flex gap-2">
+              {insight.weakest_posts.map((post, index) =>
+                thumbnail(post, `Open weaker post ${index + 1}`, "h-[72px] w-[72px]"),
+              )}
+            </div>,
+          )}
           {bullets("Next post recipe", insight.next_post_plan)}
         </div>
       ) : legacy ? (
@@ -283,8 +304,11 @@ function InsightCard({ data, onOpen, onConsent }: {
       ) : (
         <>
           <p className="mt-3 text-[15px] leading-5 text-muted">AI processing consent is required for insights.</p>
-          <button type="button" onClick={onConsent}
-            className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover">
+          <button
+            type="button"
+            onClick={onConsent}
+            className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover"
+          >
             Review AI data use
           </button>
         </>
@@ -338,17 +362,20 @@ function TikTokInsights({
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoading(true);
-    try {
-      setData(await getTikTokTrackedPosts(session));
-      setError("");
-    } catch (reason) {
-      setError(errorMessage(reason, "Couldn't load TikTok insights."));
-    } finally {
-      setLoading(false);
-    }
-  }, [session]);
+  const load = useCallback(
+    async (showLoading = true) => {
+      if (showLoading) setLoading(true);
+      try {
+        setData(await getTikTokTrackedPosts(session));
+        setError("");
+      } catch (reason) {
+        setError(errorMessage(reason, "Couldn't load TikTok insights."));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [session],
+  );
 
   useEffect(() => {
     void load();
@@ -358,7 +385,10 @@ function TikTokInsights({
     if (data.insight_status !== "pending") return;
     const timer = window.setInterval(() => void load(false), 4000);
     const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
-    return () => { window.clearInterval(timer); window.clearTimeout(stop); };
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
   }, [data.insight_status, load]);
 
   const sorted = useMemo(() => {
@@ -444,9 +474,7 @@ function TikTokInsights({
               {highlights.map(({ label, post, metric }) => (
                 <button key={label} onClick={() => onOpen(`tiktok:${post.id}`)} className="h-full text-left">
                   <Card compact className="h-full">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">
-                      {label}
-                    </p>
+                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">{label}</p>
                     <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
                       {post.thumbnail_url ? (
                         <img src={post.thumbnail_url} alt="" className="h-14 w-10 rounded-lg object-cover sm:w-14" />
@@ -469,7 +497,12 @@ function TikTokInsights({
           ) : null}
 
           <InsightCard data={data} onOpen={(id) => onOpen(`tiktok:${id}`)} onConsent={() => setConsentOpen(true)} />
-          <AiConsentDialog open={consentOpen} busy={savingConsent} onAccept={acceptConsent} onNotNow={() => setConsentOpen(false)} />
+          <AiConsentDialog
+            open={consentOpen}
+            busy={savingConsent}
+            onAccept={acceptConsent}
+            onNotNow={() => setConsentOpen(false)}
+          />
 
           <Card>
             <div className="mb-3 flex items-center gap-3">

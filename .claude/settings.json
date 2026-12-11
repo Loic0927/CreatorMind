@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(venv/Scripts/python.exe -m pytest backend/test_first_24h_feedback.py backend/test_feedback.py backend/test_gemini_feedback_provider.py -q)",
+      "Bash(timeout 280 venv/Scripts/python.exe -m pytest backend -q)",
+      "Bash(npx vitest *)",
+      "Bash(npx prettier *)",
+      "PowerShell(Set-Location \"c:\\\\Users\\\\0927b\\\\OneDrive\\\\Desktop\\\\CreatorMind\\\\frontend\"; Select-String -Path src\\\\components\\\\dashboard\\\\AnalyzeTab.tsx,src\\\\components\\\\dashboard\\\\TikTokPostTab.tsx -Pattern \"RangeRow|formatMetric|formatTikTokMetric|markerColors|TikTokAnalysisRow|TikTokRange|\\\\bRange\\\\b\" | ForEach-Object { $_.Path + \":\" + $_.LineNumber + \" \" + $_.Line.Trim\\(\\) }; Write-Output \"---PRETTIER WRITE\"; npx prettier --write src/components/dashboard/AnalysisParts.tsx src/components/dashboard/AnalyzeTab.tsx src/components/dashboard/TikTokPostTab.tsx 2>&1 | Select-Object -Last 4; Write-Output \"---TSC\"; npx tsc --noEmit 2>&1 | Select-Object -Last 20; Write-Output \"---VITEST\"; npx vitest run 2>&1 | Select-Object -Last 12)",
+      "Bash(git fetch *)",
+      "Bash(git rev-list *)"
+    ]
+  }
+}

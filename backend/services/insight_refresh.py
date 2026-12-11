@@ -117,15 +117,23 @@ def _saved_analysis(repository: Any, user_id: str, platform: str, post: dict, me
     def cached(kind: str) -> Any:
         return repository.get_text_cache(user_id, f"{prefix}{kind}:{tracked_id}")
 
-    summary = feedback._cache_result(cached("summary"), feedback.SUMMARY_PROMPT_VERSION,
-                                     True, feedback.InstagramSummarySections)
+    summary = feedback._cache_result(
+        cached("summary"), feedback.SUMMARY_PROMPT_VERSION, True, feedback.InstagramSummarySections
+    )
     comparison_entry = cached("comparison_feedback")
-    comparison = feedback._cache_result(comparison_entry, feedback.COMPARISON_PROMPT_VERSION,
-                                        True, feedback.InstagramComparisonFeedback)
+    comparison = feedback._cache_result(
+        comparison_entry, feedback.COMPARISON_PROMPT_VERSION, True, feedback.InstagramComparisonFeedback
+    )
     rows = []
     if comparison:
-        rows = next((fact.get("evidence", {}).get("rows", []) for fact in comparison_entry.facts_json
-                     if fact.get("id") == "comparison_rows"), [])
+        rows = next(
+            (
+                fact.get("evidence", {}).get("rows", [])
+                for fact in comparison_entry.facts_json
+                if fact.get("id") == "comparison_rows"
+            ),
+            [],
+        )
     media_result = None
     if platform == "tiktok":
         from backend.services.tiktok_feedback import _cover_hash
@@ -143,8 +151,14 @@ def _saved_analysis(repository: Any, user_id: str, platform: str, post: dict, me
     def signals(status: str) -> list[dict]:
         # Do not fingerprint live readings or embed cached metric numbers in
         # the key. Track only which signals the Analyze result flagged.
-        return sorted(({"metric": row["metric"], "status": status} for row in rows
-                       if row.get("status") == status and row.get("metric")), key=lambda row: row["metric"])
+        return sorted(
+            (
+                {"metric": row["metric"], "status": status}
+                for row in rows
+                if row.get("status") == status and row.get("metric")
+            ),
+            key=lambda row: row["metric"],
+        )
 
     return {
         "summary_sections": summary.model_dump() if summary else None,
@@ -174,11 +188,18 @@ def refresh_account_insight(
             media_by_id = {}
         repository = get_content_repository()
         build_account_insight(
-            user_id, platform, posts, repository=repository, generate=True,
-            account_context=get_account_context(user_id), comments_by_post=comments_by_post,
-            analysis_for=lambda post: _saved_analysis(repository, user_id, platform, post,
-                                                       media_by_id.get(post["tracked_post_id"])),
+            user_id,
+            platform,
+            posts,
+            repository=repository,
+            generate=True,
+            account_context=get_account_context(user_id),
+            comments_by_post=comments_by_post,
+            analysis_for=lambda post: _saved_analysis(
+                repository, user_id, platform, post, media_by_id.get(post["tracked_post_id"])
+            ),
         )
     except Exception as exc:  # pragma: no cover - provider-specific logging path
-        LOGGER.warning("account_insight_refresh_failed user_id=%s platform=%s error_type=%s",
-                       user_id, platform, type(exc).__name__)
+        LOGGER.warning(
+            "account_insight_refresh_failed user_id=%s platform=%s error_type=%s", user_id, platform, type(exc).__name__
+        )

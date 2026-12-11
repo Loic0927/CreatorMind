@@ -73,10 +73,7 @@ def _structured_insight():
 def test_account_insight_selection_and_cache(monkeypatch):
     repo = _TextCacheRepository()
     calls = []
-    posts = [
-        {**_post(str(i), i), "metrics": {key: i * 100 for key in insight_texts._TIKTOK_SIGNALS}}
-        for i in range(6)
-    ]
+    posts = [{**_post(str(i), i), "metrics": {key: i * 100 for key in insight_texts._TIKTOK_SIGNALS}} for i in range(6)]
     analyses = {}
 
     def generate(prompt):
@@ -88,8 +85,14 @@ def test_account_insight_selection_and_cache(monkeypatch):
 
     def build(generator=generate, **kwargs):
         return insight_texts.build_account_insight(
-            "user", "tiktok", posts, repository=repo, analysis_for=lambda post: analyses.get(post["tracked_post_id"]),
-            generate=True, generator=generator, **kwargs,
+            "user",
+            "tiktok",
+            posts,
+            repository=repo,
+            analysis_for=lambda post: analyses.get(post["tracked_post_id"]),
+            generate=True,
+            generator=generator,
+            **kwargs,
         )
 
     first = build()["insight"]
@@ -130,9 +133,7 @@ def test_account_insight_selection_and_cache(monkeypatch):
 
 
 def test_account_insight_hysteresis_keeps_incumbents_until_five_points():
-    posts = [
-        {**_post(str(i), i), "metrics": {"views": i}} for i in range(22)
-    ]
+    posts = [{**_post(str(i), i), "metrics": {"views": i}} for i in range(22)]
     previous = {"best": "20", "weakest": ["0", "2"]}
 
     def select():
