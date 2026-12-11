@@ -55,7 +55,7 @@ export default function DataDeletionPage() {
       </LegalSection>
       <LegalSection title="Contact">
         <p>
-          Data-deletion questions: <LegalEmail />.
+          <LegalEmail />
         </p>
       </LegalSection>
     </LegalPage>

@@ -1,4 +1,4 @@
-import { LegalCallout, LegalEmail, LegalList, LegalPage, LegalSection } from "../../components/LegalPage";
+import { LegalEmail, LegalList, LegalPage, LegalSection } from "../../components/LegalPage";
 
 export const metadata = { title: "Privacy Policy | Post Bridge" };
 
@@ -113,24 +113,22 @@ export default function PrivacyPage() {
           data for advertising to other people, and we do not share it except as described in section 5.
         </p>
       </LegalSection>
-      <LegalCallout>
-        <LegalSection title="4. AI processing — required">
-          <p>
-            Post Bridge uses Google Gemini to generate captions, hashtags, post analysis, insights and filming advice.
-            This AI processing is required for all core features, so you cannot register or continue using Post Bridge
-            without agreeing to it.
-          </p>
-          <p>
-            What may be sent to Google Gemini: the media you upload, draft captions, performance data, and, where
-            comment analysis is enabled, Instagram comment excerpts. Gemini does not receive your social-media
-            passwords. Content is processed under Google&apos;s terms for the Gemini service we use.
-          </p>
-          <p>
-            If you withdraw your agreement to AI processing, you will need to delete your account and stop using the
-            service. Withdrawing agreement does not retract data already sent to Gemini for processing.
-          </p>
-        </LegalSection>
-      </LegalCallout>
+      <LegalSection title="4. AI processing — required">
+        <p>
+          Post Bridge uses Google Gemini to generate captions, hashtags, post analysis, insights and filming advice.
+          This AI processing is required for all core features, so you cannot register or continue using Post Bridge
+          without agreeing to it.
+        </p>
+        <p>
+          What may be sent to Google Gemini: the media you upload, draft captions, performance data, and, where comment
+          analysis is enabled, Instagram comment excerpts. Gemini does not receive your social-media passwords. Content
+          is processed under Google&apos;s terms for the Gemini service we use.
+        </p>
+        <p>
+          If you withdraw your agreement to AI processing, you will need to delete your account and stop using the
+          service. Withdrawing agreement does not retract data already sent to Gemini for processing.
+        </p>
+      </LegalSection>
       <LegalSection title="5. Sharing and service providers">
         <p>
           We share data only with the providers needed to run the service: Oracle Cloud (hosting in Sydney), Resend
@@ -186,7 +184,7 @@ export default function PrivacyPage() {
       </LegalSection>
       <LegalSection title="Contact">
         <p>
-          Questions about privacy: <LegalEmail />.
+          <LegalEmail />
         </p>
       </LegalSection>
     </LegalPage>

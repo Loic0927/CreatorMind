@@ -11,7 +11,7 @@ export function LegalSection({ title, children }: { title: string; children: Rea
   );
 }
 
-export function LegalCallout({ children }: { children: ReactNode }) {
+function LegalCallout({ children }: { children: ReactNode }) {
   return <div className="space-y-3 rounded-xl border border-line bg-canvas p-4">{children}</div>;
 }
 

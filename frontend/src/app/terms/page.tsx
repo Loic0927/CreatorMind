@@ -1,4 +1,4 @@
-import { LegalCallout, LegalEmail, LegalList, LegalPage, LegalSection } from "../../components/LegalPage";
+import { LegalEmail, LegalList, LegalPage, LegalSection } from "../../components/LegalPage";
 
 export const metadata = { title: "Terms of Service | Post Bridge" };
 
@@ -47,25 +47,21 @@ export default function TermsPage() {
           secure.
         </p>
       </LegalSection>
-      <LegalCallout>
-        <LegalSection title="3. Connected platforms">
-          <LegalList>
-            <li>
-              You connect each platform through its own login. Post Bridge acts only on the permissions you grant.
-            </li>
-            <li>
-              You must follow each platform&apos;s terms and community rules. If a platform limits, suspends or revokes
-              access, Post Bridge may not be able to publish to it.
-            </li>
-            <li>
-              TikTok posting is subject to TikTok&apos;s separate Content Posting API audit. Before that audit is
-              passed, TikTok posting is not available. Meta/Instagram posting is subject to Meta&apos;s App Review and
-              Advanced Access.
-            </li>
-            <li>You can disconnect a platform at any time.</li>
-          </LegalList>
-        </LegalSection>
-      </LegalCallout>
+      <LegalSection title="3. Connected platforms">
+        <LegalList>
+          <li>You connect each platform through its own login. Post Bridge acts only on the permissions you grant.</li>
+          <li>
+            You must follow each platform&apos;s terms and community rules. If a platform limits, suspends or revokes
+            access, Post Bridge may not be able to publish to it.
+          </li>
+          <li>
+            TikTok posting is subject to TikTok&apos;s separate Content Posting API audit. Before that audit is passed,
+            TikTok posting is not available. Meta/Instagram posting is subject to Meta&apos;s App Review and Advanced
+            Access.
+          </li>
+          <li>You can disconnect a platform at any time.</li>
+        </LegalList>
+      </LegalSection>
       <LegalSection title="4. Your content">
         <LegalList>
           <li>You keep ownership of the videos, photos and captions you upload.</li>
@@ -135,7 +131,7 @@ export default function TermsPage() {
       </LegalSection>
       <LegalSection title="Contact">
         <p>
-          Support and legal contact: <LegalEmail />.
+          <LegalEmail />
         </p>
       </LegalSection>
     </LegalPage>
