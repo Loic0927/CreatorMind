@@ -38,7 +38,6 @@ type TikTokMediaItem = {
   published_at?: number | string;
 };
 
-const primaryButton = "rounded-xl bg-primary px-5 py-3 font-bold text-white hover:bg-primary-hover";
 const byNewestFirst = <T,>(items: T[]) =>
   [...items].sort(
     (left, right) =>
@@ -350,12 +349,22 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
               onRemove={removePost}
             />
           ) : (
-            <Panel>
-              <h2 className="text-xl font-black">Connect Instagram</h2>
-              <button onClick={() => void onConnect()} className={`mt-5 ${primaryButton}`}>
+            <section aria-labelledby="instagram-posts">
+              <h2 id="instagram-posts" className="mb-3 text-lg font-black">
+                Instagram
+              </h2>
+              <a
+                href="/dashboard?tab=settings#instagram-connection"
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  void attempt("Could not connect Instagram.", onConnect);
+                }}
+                className="text-sm font-bold text-primary-hover underline underline-offset-2 hover:text-primary"
+              >
                 Connect Instagram
-              </button>
-            </Panel>
+              </a>
+            </section>
           )}
           {tikTokConnected ? (
             <TikTokPostSection posts={tikTokPosts} deletingId={deletingId} onRemove={removeTikTokPost} />

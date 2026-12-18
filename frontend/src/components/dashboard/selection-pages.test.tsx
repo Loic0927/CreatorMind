@@ -5,7 +5,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CreateTab } from "./CreateTab";
 import { SettingsTab } from "./SettingsTab";
 import { InsightsTab } from "./InsightsTab";
-import { caption, getAccountContext, getTikTokConnection, updateAccountContext } from "@/lib/postbridge";
+import {
+  caption,
+  connectInstagram,
+  connectTikTok,
+  disconnectInstagram,
+  disconnectTikTok,
+  getAccountContext,
+  getConnection,
+  getTikTokConnection,
+  updateAccountContext,
+} from "@/lib/postbridge";
 
 const { accountContext } = vi.hoisted(() => ({
   accountContext: {
@@ -37,6 +47,7 @@ vi.mock("@/lib/postbridge", () => ({
   grantAIProcessingConsent: vi.fn(),
   revokeAIProcessingConsent: vi.fn(),
   updateAccountContext: vi.fn().mockImplementation(async (_session, value) => value),
+  connectInstagram: vi.fn(),
   disconnectInstagram: vi.fn(),
   connectTikTok: vi.fn(),
   disconnectTikTok: vi.fn(),
@@ -55,7 +66,10 @@ vi.mock("@/lib/postbridge", () => ({
 const session = { accessToken: "token", expiresAt: "2099-01-01", user: { id: "user", email: "creator@example.com" } };
 const axeRules = { "color-contrast": { enabled: false } };
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("selection controls on active pages", () => {
   it.each([
@@ -95,11 +109,33 @@ describe("selection controls on active pages", () => {
     vi.mocked(getTikTokConnection).mockResolvedValueOnce({ connected: false, configured: false });
     render(<SettingsTab session={session} onLogout={() => {}} />);
 
-    const connect = await screen.findByRole("button", { name: "Connect TikTok" });
+    const connect = await screen.findByRole("button", { name: "Log in to TikTok" });
     expect(connect).toBeDisabled();
     expect(
       screen.getByText("TikTok Login Kit must be configured before you can connect an account."),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Instagram", getConnection, disconnectInstagram, connectInstagram],
+    ["TikTok", getTikTokConnection, disconnectTikTok, connectTikTok],
+  ] as const)("shows Log in after logging out of %s", async (platform, getConnection, disconnect, connect) => {
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    vi.mocked(getConnection).mockResolvedValueOnce({ connected: true, configured: true });
+    vi.mocked(disconnect).mockResolvedValueOnce({ disconnected: true });
+    vi.mocked(connect).mockRejectedValueOnce(new Error("Authorization unavailable"));
+    const user = userEvent.setup();
+    render(<SettingsTab session={session} onLogout={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: `Log out of ${platform}` }));
+    expect(disconnect).toHaveBeenCalledWith(session);
+    const logIn = await screen.findByRole("button", { name: `Log in to ${platform}` });
+    expect(logIn).toHaveTextContent("Log in");
+    await user.click(logIn);
+    expect(connect).toHaveBeenCalledWith(session);
   });
 
   it("keeps the surrounding page layout containers unchanged", async () => {

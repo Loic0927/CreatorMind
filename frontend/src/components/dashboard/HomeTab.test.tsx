@@ -140,9 +140,18 @@ describe("HomeTab", () => {
     });
     vi.mocked(getTikTokMedia).mockResolvedValue({ items: [{ id: "tiktok-2", caption: "Available TikTok caption" }] });
 
-    render(<HomeTab session={session} onConnect={vi.fn()} />);
+    const connect = vi.fn().mockResolvedValue(undefined);
+    render(<HomeTab session={session} onConnect={connect} />);
 
     expect(await screen.findByRole("link", { name: "Open TikTok post" })).toBeInTheDocument();
+    const instagram = screen.getByRole("region", { name: "Instagram" });
+    expect(instagram).not.toHaveClass("bg-surface");
+    const instagramLink = screen.getByRole("link", { name: "Connect Instagram" });
+    expect(instagram).toContainElement(instagramLink);
+    expect(instagramLink).toHaveAttribute("href", "/dashboard?tab=settings#instagram-connection");
+    fireEvent.click(instagramLink);
+    expect(connect).toHaveBeenCalledOnce();
+
     fireEvent.click(screen.getByRole("button", { name: "Add a post" }));
     expect(await screen.findByText("Available TikTok caption")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Instagram" })).toBeDisabled();

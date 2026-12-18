@@ -7,6 +7,7 @@ import {
   Connection,
   Session,
   TikTokConnection,
+  connectInstagram,
   connectTikTok,
   deleteAccount,
   disconnectInstagram,
@@ -95,6 +96,8 @@ const contextFields = [
 const maxHashtags = 10;
 const fieldClass =
   "w-full rounded-2xl border border-line bg-field p-4 outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60";
+const loginButtonClass =
+  "rounded-xl bg-primary px-5 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50";
 
 export function SettingsTab({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -182,11 +185,13 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
     }
   };
 
-  const connectTikTokAccount = async () => {
+  const logInToPlatform = async (platform: "Instagram" | "TikTok") => {
+    setError("");
     try {
-      window.location.href = (await connectTikTok(session)).authorization_url;
+      const connect = platform === "Instagram" ? connectInstagram : connectTikTok;
+      window.location.href = (await connect(session)).authorization_url;
     } catch (reason) {
-      setError(errorMessage(reason, "Could not connect TikTok."));
+      setError(errorMessage(reason, `Could not connect ${platform}.`));
     }
   };
 
@@ -196,6 +201,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
     try {
       await disconnectTikTok(session);
       setTikTokConnection({ connected: false, configured: true, status: "disconnected" });
+      setTikTokNotice("");
     } catch (reason) {
       setError(errorMessage(reason, "Could not log out of TikTok."));
     }
@@ -373,7 +379,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-muted">Instagram connection</p>
-              <h2 className="mt-1 text-lg font-black">
+              <h2 id="instagram-connection" className="mt-1 text-lg font-black">
                 {connection?.connected
                   ? `@${connection.username || "Instagram account"}`
                   : connection
@@ -383,10 +389,20 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
             </div>
             {connection?.connected ? (
               <button
+                aria-label="Log out of Instagram"
                 onClick={() => void instagramLogout()}
                 className="rounded-xl border border-danger-line px-5 py-3 text-sm font-black text-danger hover:bg-danger-bg"
               >
                 Log out
+              </button>
+            ) : connection ? (
+              <button
+                aria-label="Log in to Instagram"
+                disabled={!connection.configured}
+                onClick={() => void logInToPlatform("Instagram")}
+                className={loginButtonClass}
+              >
+                Log in
               </button>
             ) : null}
           </div>
@@ -405,6 +421,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
             </div>
             {tikTokConnection?.connected ? (
               <button
+                aria-label="Log out of TikTok"
                 onClick={() => void tikTokLogout()}
                 className="rounded-xl border border-danger-line px-5 py-3 text-sm font-black text-danger hover:bg-danger-bg"
               >
@@ -413,11 +430,12 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
             ) : tikTokConnection ? (
               <div className="flex flex-col items-start gap-2 sm:items-end">
                 <button
+                  aria-label="Log in to TikTok"
                   disabled={!tikTokConnection.configured}
-                  onClick={() => void connectTikTokAccount()}
-                  className="rounded-xl bg-primary px-5 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => void logInToPlatform("TikTok")}
+                  className={loginButtonClass}
                 >
-                  Connect TikTok
+                  Log in
                 </button>
                 {!tikTokConnection.configured ? (
                   <p className="max-w-xs text-xs leading-5 text-muted sm:text-right">
