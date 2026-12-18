@@ -105,3 +105,58 @@ def test_retirement_migration_preserves_populated_raw_snapshot(tmp_path, monkeyp
         assert connection.scalar(text("SELECT status FROM ai_generation_log WHERE id = 'log'")) == "invalid"
     command.downgrade(_config(), "20261029_0010")
     assert "instagram_insight_collection_jobs" in inspect(engine).get_table_names()
+
+
+def test_connection_history_migration_backfills_existing_tiktok_posts_and_insights(tmp_path, monkeypatch):
+    url = _url(tmp_path / "platform-history.db")
+    monkeypatch.setenv("POSTBRIDGE_DATABASE_URL", url)
+    command.upgrade(_config(), "20261208_0022")
+    engine = create_engine(url)
+    parameters = {"now": datetime.now(UTC).isoformat()}
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+            INSERT INTO users (id, email, account_context, created_at, updated_at)
+            VALUES ('u', 'creator@example.test', '', :now, :now), ('orphan', 'former@example.test', '', :now, :now)
+        """),
+            parameters,
+        )
+        connection.execute(
+            text("""
+            INSERT INTO tiktok_connections (
+                id, user_id, open_id, display_name, encrypted_access_token, encrypted_refresh_token,
+                scopes, status, created_at, updated_at
+            ) VALUES ('connection-1', 'u', 'open-1', 'Creator', '', '', '[]', 'disconnected', :now, :now)
+        """),
+            parameters,
+        )
+        connection.execute(
+            text("""
+            INSERT INTO tiktok_tracked_posts (id, user_id, video_id, caption, views, created_at)
+            VALUES ('post-1', 'u', 'video-1', 'Preserved', 42, :now),
+                   ('post-2', 'orphan', 'video-2', 'Preserved orphan', 7, :now)
+        """),
+            parameters,
+        )
+        connection.execute(
+            text("""
+            INSERT INTO insight_text_cache (
+                id, user_id, cache_key, input_hash, text, model_name, prompt_version, provider, facts_json,
+                created_at, updated_at
+            ) VALUES ('cache-1', 'u', 'account_insight:tiktok', 'hash', 'Saved insight', 'test', '1', 'template',
+                      '[]', :now, :now)
+        """),
+            parameters,
+        )
+    command.upgrade(_config(), "head")
+    with engine.connect() as connection:
+        assert connection.execute(
+            text("""
+            SELECT id, connection_id, views FROM tiktok_tracked_posts ORDER BY id
+        """)
+        ).all() == [("post-1", "connection-1", 42), ("post-2", None, 7)]
+        assert connection.execute(
+            text("""
+            SELECT cache_key, text FROM insight_text_cache WHERE id = 'cache-1'
+        """)
+        ).one() == ("account_insight:tiktok:connection-1", "Saved insight")

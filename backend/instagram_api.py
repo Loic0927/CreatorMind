@@ -55,7 +55,7 @@ from backend.services.publishing import (
     UnavailablePublishingAdapter,
 )
 from backend.services.tracked_items import load_tracked_items
-from backend.storage.content_repository import get_content_repository
+from backend.storage.content_repository import get_content_repository, instagram_media_key
 from backend.storage.instagram_repository import (
     InstagramRepository,
     InstagramRepositoryError,
@@ -362,33 +362,28 @@ def connect_callback(
                 403,
             )
         repo = repository()
-        try:
-            existing = repo.get_connection(user_id)
-        except InstagramRepositoryError:
-            raise repository_error() from None
         now = datetime.now(UTC)
         encrypted_token = encrypt_access_token(access_token)
         account = InstagramAccount(
-            id=existing.id if existing else str(uuid4()),
+            id=str(uuid4()),
             user_id=user_id,
             instagram_user_id=str(profile["id"]),
             username=str(profile["username"]),
-            profile_picture_url=None,
+            profile_picture_url=profile.get("profile_picture_url"),
             account_type=profile.get("account_type"),
             media_count=profile.get("media_count"),
             encrypted_access_token="",
             token_expires_at=token_expiry(long_payload),
             scopes=granted_scopes,
-            session_synced_at=existing.session_synced_at if existing else None,
             session_sync_error=None,
-            tracking_start_at=existing.tracking_start_at if existing and existing.tracking_start_at else now,
+            tracking_start_at=now,
             status="connected",
-            connected_at=existing.connected_at if existing else now,
+            connected_at=now,
             last_synced_at=now,
             last_error=None,
         )
         try:
-            account = repo.upsert_connection(
+            repo.upsert_connection(
                 account,
                 encrypted_token=encrypted_token,
                 scopes=granted_scopes,
@@ -410,10 +405,12 @@ def account(user: AuthenticatedUser = Depends(require_user)):
     stored = _active_account(user_id)
     try:
         profile = fetch_instagram_profile(_access_token(stored))
+        if str(profile["id"]) != stored.instagram_user_id:
+            raise InstagramServiceError("instagram_profile_failed", "Instagram profile verification failed.", 502)
         updated = stored.model_copy(
             update={
-                "instagram_user_id": str(profile["id"]),
                 "username": str(profile["username"]),
+                "profile_picture_url": profile.get("profile_picture_url"),
                 "account_type": profile.get("account_type"),
                 "media_count": profile.get("media_count"),
                 "last_synced_at": datetime.now(UTC),
@@ -447,7 +444,7 @@ def media(user: AuthenticatedUser = Depends(require_user)):
         now = datetime.now(UTC)
         items = [
             InstagramMedia(
-                id=f"instagram:{item['id']}",
+                id=instagram_media_key(account.id, str(item["id"])),
                 account_id=account.id,
                 instagram_media_id=str(item["id"]),
                 media_type=str(item.get("media_type", "UNKNOWN")),
@@ -461,19 +458,16 @@ def media(user: AuthenticatedUser = Depends(require_user)):
             for item in upstream
             if item.get("id")
         ]
-        upsert_instagram_media(items)
-        return {"status": account.status, "items": items}
+        return {"status": account.status, "items": upsert_instagram_media(items)}
     except InstagramServiceError as exc:
         raise _handle_connected_service_error(account, exc) from exc
 
 
 def _disconnect(user_id: str) -> dict:
     try:
-        disconnected = repository().delete_connection(user_id)
+        disconnected = repository().disconnect(user_id)
     except InstagramRepositoryError:
         raise repository_error() from None
-    if disconnected:
-        get_content_repository().stop_all_tracked(user_id)
     return {"disconnected": disconnected}
 
 
@@ -672,20 +666,21 @@ def track(
     background_tasks: BackgroundTasks = None,
 ):
     user_id = current_user(user)
-    account = stored_connection(user_id)
+    account = _active_account(user_id)
     content = get_content_repository()
-    media_by_id = {item.id: item for item in content.media_for_account(account.id)} if account else {}
+    media_by_id = {item.id: item for item in content.media_for_account(account.id)}
     media_item = media_by_id.get(payload.media_id)
     if media_item is None:
         raise HTTPException(
             status_code=404,
             detail={"code": "media_not_found", "message": "Instagram post was not found."},
         )
-    tracked = content.create_tracked(user_id, payload.media_id)
     # The existing picker is the only path for OLD posts. Fetch current lifetime
     # metrics immediately, then generate any AI caches outside the request.
     try:
-        refresh_one_post(user_id, tracked, media_item, usable_token(account), refresh_comments=False)
+        token = usable_token(account)
+        tracked = content.create_tracked(user_id, payload.media_id)
+        refresh_one_post(user_id, tracked, media_item, token, refresh_comments=False)
     except InstagramServiceError as exc:
         raise _handle_connected_service_error(account, exc) from exc
     if background_tasks is not None:
@@ -897,11 +892,10 @@ def account_insights(user: AuthenticatedUser = Depends(require_user), background
         repository=content,
     )
     consented = has_ai_processing_consent(user_id)
-    suggestion, suggestion_status, suggestion_resolved = _cached_text_with_status(
-        content,
-        user_id,
-        REFLECTION_CACHE_KEY,
-        pending_when_missing=False,
+    suggestion, suggestion_status, suggestion_resolved = (
+        _cached_text_with_status(content, user_id, f"{REFLECTION_CACHE_KEY}:{account.id}", pending_when_missing=False)
+        if account
+        else (None, "none", False)
     )
     # Build this once: it is pure, and includes both highlights and the
     # performance rows used to decide whether a missing cache can be pending.
@@ -926,11 +920,17 @@ def account_insights(user: AuthenticatedUser = Depends(require_user), background
             user_id,
             "instagram",
             instagram_insight_posts(items, result["performance_posts"]),
+            connection_id=account.id if account else None,
             repository=content,
             consented=consented,
         )
     )
-    if result["insight_status"] == "pending" and background_tasks is not None:
+    if (
+        result["insight_status"] == "pending"
+        and account
+        and account.status == "connected"
+        and background_tasks is not None
+    ):
         background_tasks.add_task(refresh_account_insight, user_id, "instagram")
     if result["insight"]:
         result["next_post_suggestion"] = " ".join(result["insight"]["next_post_plan"])
@@ -950,7 +950,9 @@ def account_insights(user: AuthenticatedUser = Depends(require_user), background
 def stop_tracking(
     tracked_id: str, user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None
 ):
-    if not get_content_repository().stop_tracked(current_user(user), tracked_id):
+    user_id = current_user(user)
+    account = stored_connection(user_id)
+    if not account or not get_content_repository().stop_tracked(user_id, tracked_id, account_id=account.id):
         raise HTTPException(
             status_code=404,
             detail={
@@ -972,13 +974,17 @@ def refresh_tracking(
     background_tasks: BackgroundTasks = None,
 ):
     user_id = current_user(user)
-    tracked_item = _tracked_item(user_id, tracked_id)
     account = _active_account(user_id)
+    tracked_item = _tracked_item(user_id, tracked_id)
     media_item = tracked_item.get("media")
-    if media_item is None:
+    if media_item is None or media_item.account_id != account.id:
         raise HTTPException(
             status_code=404, detail={"code": "media_not_found", "message": "Instagram post was not found."}
         )
+    try:
+        token = usable_token(account)
+    except InstagramServiceError as exc:
+        raise _handle_connected_service_error(account, exc) from exc
     latest = tracked_item.get("latest")
     if latest and datetime.now(UTC) - (
         latest.captured_at if latest.captured_at.tzinfo else latest.captured_at.replace(tzinfo=UTC)
@@ -991,7 +997,7 @@ def refresh_tracking(
             background_tasks.add_task(refresh_cached_insights, user_id, tracked_id, True)
         return tracked_detail(tracked_id, user)
     try:
-        refresh_one_post(user_id, tracked_item["tracking"], media_item, usable_token(account))
+        refresh_one_post(user_id, tracked_item["tracking"], media_item, token)
     except InstagramServiceError as exc:
         raise _handle_connected_service_error(account, exc) from exc
     if background_tasks is not None:

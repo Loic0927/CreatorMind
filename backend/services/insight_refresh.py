@@ -59,7 +59,7 @@ def refresh_cached_insights(
         refresh_account_insight(user_id, "tiktok")
 
     account = get_instagram_repository().get_connection(user_id)
-    if account is None:
+    if account is None or account.status != "connected":
         return
     items, comments_by_tracking = load_tracked_items(user_id, account=account, active_only=False, include_comments=True)
     if not items:
@@ -96,7 +96,7 @@ def refresh_cached_insights(
             type(exc).__name__,
         )
 
-    refresh_account_insight(user_id, "instagram", items, comments_by_tracking)
+    refresh_account_insight(user_id, "instagram", items, comments_by_tracking, connection_id=account.id)
 
 
 def instagram_insight_posts(items: list[dict], posts: list[dict] | None = None) -> list[dict]:
@@ -170,27 +170,39 @@ def _saved_analysis(repository: Any, user_id: str, platform: str, post: dict, me
 
 
 def refresh_account_insight(
-    user_id: str, platform: str, items: list[dict] | None = None, comments_by_post: dict | None = None
+    user_id: str,
+    platform: str,
+    items: list[dict] | None = None,
+    comments_by_post: dict | None = None,
+    *,
+    connection_id: str | None = None,
 ) -> None:
     try:
         if platform == "instagram":
+            account = get_instagram_repository().get_connection(user_id)
+            if not account or account.status != "connected" or (connection_id and account.id != connection_id):
+                return
             if items is None:
-                account = get_instagram_repository().get_connection(user_id)
-                if account is None:
-                    return
                 items, comments_by_post = load_tracked_items(user_id, account=account, include_comments=True)
             posts = instagram_insight_posts(items)
             media_by_id = {item["tracking"].id: item.get("media") for item in items}
         else:
             from backend.storage.tiktok_repository import get_tiktok_repository
 
-            posts = tiktok_insight_posts(get_tiktok_repository().tracked_posts(user_id) if items is None else items)
+            tiktok = get_tiktok_repository()
+            account = tiktok.get_connection(user_id)
+            if not account or account.status != "connected":
+                return
+            posts = tiktok_insight_posts(
+                tiktok.tracked_posts(user_id, connection_id=account.id) if items is None else items
+            )
             media_by_id = {}
         repository = get_content_repository()
         build_account_insight(
             user_id,
             platform,
             posts,
+            connection_id=account.id,
             repository=repository,
             generate=True,
             account_context=get_account_context(user_id),

@@ -166,7 +166,7 @@ def tiktok_report_feedback(user_id: str, post: dict, items: list[dict], ranges: 
     }
 
 
-def _refresh_cover(user_id: str, post: dict) -> dict:
+def _refresh_cover(user_id: str, post: dict, connection_id: str) -> dict:
     from fastapi import HTTPException
 
     from backend import tiktok_api
@@ -175,10 +175,15 @@ def _refresh_cover(user_id: str, post: dict) -> dict:
 
     try:
         connection = tiktok_api.active_connection(user_id)
+        if connection.id != connection_id:
+            return post
         videos = tiktok_api.fetch_videos_by_ids(tiktok_api.access_token_for(connection), [post["video_id"]])
         video = next((item for item in videos if str(item.get("id")) == post["video_id"]), None)
         if video and video.get("cover_image_url"):
-            return get_tiktok_repository().refresh_tracked_post(user_id, post["id"], video) or post
+            return (
+                get_tiktok_repository().refresh_tracked_post(user_id, post["id"], video, connection_id=connection.id)
+                or post
+            )
     except (HTTPException, TikTokServiceError, TikTokRepositoryError):
         pass
     return post
@@ -192,7 +197,11 @@ def refresh_tiktok_feedback(user_id: str, tracked_id: str, *, retry_template_fal
         _FEEDBACK_RUNNING.add(key)
     try:
         consented = has_ai_processing_consent(user_id)
-        items = get_tiktok_repository().tracked_posts(user_id)
+        repository = get_tiktok_repository()
+        connection = repository.get_connection(user_id)
+        if connection is None or connection.status != "connected":
+            return
+        items = repository.tracked_posts(user_id, connection_id=connection.id)
         post = next((item for item in items if item["id"] == tracked_id), None)
         if not post:
             return
@@ -202,7 +211,7 @@ def refresh_tiktok_feedback(user_id: str, tracked_id: str, *, retry_template_fal
             url = post.get("thumbnail_url")
             source = load_tiktok_cover(url)
             if source.reason and url and has_ai_processing_consent(user_id):
-                refreshed = _refresh_cover(user_id, post)
+                refreshed = _refresh_cover(user_id, post, connection.id)
                 refreshed_url = refreshed.get("thumbnail_url")
                 if refreshed_url != url:
                     source = load_tiktok_cover(refreshed_url)

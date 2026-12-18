@@ -47,7 +47,10 @@ def update_store(mutator):
 
 
 def get_instagram_account(user_id: str) -> InstagramAccount | None:
-    return next((item for item in load_store().instagram_accounts if item.user_id == user_id), None)
+    return next(
+        (item for item in load_store().instagram_accounts if item.user_id == user_id and item.status != "disconnected"),
+        None,
+    )
 
 
 def mark_instagram_connections_disconnected(instagram_user_id: str) -> list[InstagramAccount]:
@@ -128,7 +131,7 @@ def get_instagram_data_deletion_request(code: str) -> InstagramDataDeletionReque
 def upsert_instagram_account(account: InstagramAccount) -> InstagramAccount:
     def mutate(store: StoreData):
         for index, existing in enumerate(store.instagram_accounts):
-            if existing.user_id == account.user_id or existing.instagram_user_id == account.instagram_user_id:
+            if existing.user_id == account.user_id and existing.instagram_user_id == account.instagram_user_id:
                 store.instagram_accounts[index] = account
                 return account
         store.instagram_accounts.append(account)

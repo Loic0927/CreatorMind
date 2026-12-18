@@ -228,11 +228,14 @@ def decrypt_token(token: str) -> str:
         raise TikTokServiceError("tiktok_token_invalid", "TikTok must be reconnected.", 401) from exc
 
 
-def fetch_user_info(access_token: str) -> dict[str, Any]:
+def fetch_user_info(access_token: str, *, include_username: bool = False) -> dict[str, Any]:
+    fields = "open_id,union_id,avatar_url,display_name"
+    if include_username:
+        fields += ",username"
     payload = _request_json(
         "GET",
         TIKTOK_USER_INFO_URL,
-        query={"fields": "open_id,union_id,avatar_url,display_name"},
+        query={"fields": fields},
         access_token=access_token,
     )
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}

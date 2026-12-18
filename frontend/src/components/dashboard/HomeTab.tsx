@@ -9,6 +9,7 @@ import {
   deleteTikTokTrackedPost,
   getConnection,
   getInstagramMedia,
+  getTikTokConnection,
   getTikTokMedia,
   getTikTokTrackedPosts,
   getTrackedPosts,
@@ -51,6 +52,7 @@ const tikTokPublishedAt = (value: number | string | undefined) => {
 
 export function HomeTab({ session, onConnect }: { session: Session; onConnect: () => Promise<void> }) {
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [tikTokConnected, setTikTokConnected] = useState(false);
   const [posts, setPosts] = useState<TrackedPost[]>([]);
   const [media, setMedia] = useState<InstagramMediaItem[]>([]);
   const [tikTokMedia, setTikTokMedia] = useState<TikTokMediaItem[]>([]);
@@ -94,12 +96,14 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextConnection, tracked, trackedTikTok] = await Promise.all([
+      const [nextConnection, tracked, nextTikTokConnection, trackedTikTok] = await Promise.all([
         getConnection(session),
         getTrackedPosts(session),
+        getTikTokConnection(session).catch(() => ({ connected: false })),
         getTikTokTrackedPosts(session).catch(() => ({ items: [] })),
       ]);
       setConnection(nextConnection);
+      setTikTokConnected(nextTikTokConnection.connected);
       setPosts(tracked.items);
       setTikTokPosts(trackedTikTok.items);
     } catch (reason) {
@@ -123,6 +127,11 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
   };
 
   const openPostPicker = () => {
+    if (!connection?.connected) {
+      setChoosing(true);
+      selectPlatform("TikTok");
+      return;
+    }
     setSelectionPlatform("Instagram");
     void attempt("Could not load Instagram posts.", async () => {
       const { items } = await getInstagramMedia(session);
@@ -196,9 +205,11 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
     <section className="mx-auto w-full lg:w-4/5">
       <div className="mb-5 flex items-center justify-between gap-3 md:mb-7">
         <PageTitle>Tracked posts</PageTitle>
-        {connection?.connected ? (
+        {connection?.connected || tikTokConnected ? (
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            {connection.comment_ingestion?.enabled && !connection.comment_ingestion.permission_granted ? (
+            {connection?.connected &&
+            connection.comment_ingestion?.enabled &&
+            !connection.comment_ingestion.permission_granted ? (
               <button
                 onClick={() => void onConnect()}
                 className="rounded-xl bg-selected px-3 py-2 text-xs font-bold text-selected-ink hover:bg-line-strong sm:px-4 sm:py-3 sm:text-sm"
@@ -232,8 +243,9 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
                 type="button"
                 role="tab"
                 aria-selected={selectionPlatform === platform}
+                disabled={platform === "Instagram" ? !connection?.connected : !tikTokConnected}
                 onClick={() => selectPlatform(platform)}
-                className={`relative min-h-11 px-4 text-sm font-black ${selectionPlatform === platform ? "text-primary" : "text-muted hover:text-ink"}`}
+                className={`relative min-h-11 px-4 text-sm font-black disabled:opacity-50 ${selectionPlatform === platform ? "text-primary" : "text-muted hover:text-ink"}`}
               >
                 {platform}
                 {selectionPlatform === platform ? (
@@ -328,22 +340,26 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
 
       {loading ? (
         <Panel>Loading your account…</Panel>
-      ) : !connection?.connected ? (
-        <Panel>
-          <h2 className="text-xl font-black">Connect Instagram</h2>
-          <button onClick={() => void onConnect()} className={`mt-5 ${primaryButton}`}>
-            Connect Instagram
-          </button>
-        </Panel>
       ) : (
         <div className="space-y-8">
-          <PlatformPostSection
-            platform="Instagram"
-            posts={orderedPosts}
-            deletingId={deletingId}
-            onRemove={removePost}
-          />
-          <TikTokPostSection posts={tikTokPosts} deletingId={deletingId} onRemove={removeTikTokPost} />
+          {connection?.connected ? (
+            <PlatformPostSection
+              platform="Instagram"
+              posts={orderedPosts}
+              deletingId={deletingId}
+              onRemove={removePost}
+            />
+          ) : (
+            <Panel>
+              <h2 className="text-xl font-black">Connect Instagram</h2>
+              <button onClick={() => void onConnect()} className={`mt-5 ${primaryButton}`}>
+                Connect Instagram
+              </button>
+            </Panel>
+          )}
+          {tikTokConnected ? (
+            <TikTokPostSection posts={tikTokPosts} deletingId={deletingId} onRemove={removeTikTokPost} />
+          ) : null}
         </div>
       )}
     </section>

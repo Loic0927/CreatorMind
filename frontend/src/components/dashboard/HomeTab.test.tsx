@@ -6,6 +6,7 @@ import {
   deleteTrackedPost,
   getConnection,
   getInstagramMedia,
+  getTikTokConnection,
   getTikTokMedia,
   getTikTokTrackedPosts,
   getTrackedPosts,
@@ -16,6 +17,7 @@ vi.mock("@/lib/postbridge", () => ({
   deleteTrackedPost: vi.fn(),
   getConnection: vi.fn(),
   getInstagramMedia: vi.fn(),
+  getTikTokConnection: vi.fn(),
   getTikTokMedia: vi.fn(),
   getTikTokTrackedPosts: vi.fn(),
   getTrackedPosts: vi.fn(),
@@ -38,6 +40,7 @@ describe("HomeTab", () => {
       vi.fn(() => true),
     );
     vi.mocked(getConnection).mockResolvedValue({ connected: true, configured: true });
+    vi.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
     vi.mocked(getTrackedPosts).mockResolvedValue({
       items: [
         {
@@ -118,5 +121,31 @@ describe("HomeTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove tracked post" }));
     await waitFor(() => expect(screen.getByText("Tracked Instagram caption")).toBeInTheDocument());
     expect(deleteTrackedPost).toHaveBeenCalledWith(session, "tracked-instagram");
+  });
+
+  it("shows reconnected TikTok history and opens its picker while Instagram is disconnected", async () => {
+    vi.mocked(getConnection).mockResolvedValue({ connected: false, configured: true, status: "not_connected" });
+    vi.mocked(getTrackedPosts).mockResolvedValue({ items: [] });
+    vi.mocked(getTikTokConnection).mockResolvedValue({ connected: true, configured: true, status: "connected" });
+    vi.mocked(getTikTokTrackedPosts).mockResolvedValue({
+      items: [
+        {
+          id: "restored-post",
+          video_id: "tiktok-1",
+          caption: "Restored TikTok caption",
+          permalink: "https://www.tiktok.com/@creator/video/tiktok-1",
+          created_at: "2026-11-24T00:00:00Z",
+        },
+      ],
+    });
+    vi.mocked(getTikTokMedia).mockResolvedValue({ items: [{ id: "tiktok-2", caption: "Available TikTok caption" }] });
+
+    render(<HomeTab session={session} onConnect={vi.fn()} />);
+
+    expect(await screen.findByRole("link", { name: "Open TikTok post" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add a post" }));
+    expect(await screen.findByText("Available TikTok caption")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Instagram" })).toBeDisabled();
+    expect(getInstagramMedia).not.toHaveBeenCalled();
   });
 });

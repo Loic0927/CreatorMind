@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.storage.connection_queries import current_connection, lock_connection_owner
 from backend.storage.database import session_factory
 from backend.storage.models import TikTokConnection
 from backend.storage.sql_models import (
@@ -72,7 +73,7 @@ class TikTokRepository:
     def get_connection(self, user_id: str) -> TikTokConnection | None:
         try:
             with self._factory() as session:
-                record = session.scalar(select(TikTokConnectionRecord).where(TikTokConnectionRecord.user_id == user_id))
+                record = session.scalar(current_connection(TikTokConnectionRecord, user_id))
                 return self._connection(record) if record else None
         except Exception:
             raise TikTokRepositoryError("TikTok connection storage is unavailable.") from None
@@ -86,7 +87,7 @@ class TikTokRepository:
                         TikTokConnectionRecord.encrypted_refresh_token,
                     ).where(TikTokConnectionRecord.id == connection_id)
                 ).one_or_none()
-                return (str(row[0]), str(row[1])) if row else None
+                return (str(row[0]), str(row[1])) if row and all(row) else None
         except Exception:
             raise TikTokRepositoryError("TikTok connection storage is unavailable.") from None
 
@@ -99,18 +100,28 @@ class TikTokRepository:
     ) -> TikTokConnection:
         try:
             with self._factory.begin() as session:
+                if not lock_connection_owner(session, connection.user_id):
+                    raise TikTokRepositoryError("The PostBridge account no longer exists.")
                 record = session.scalar(
                     select(TikTokConnectionRecord)
-                    .where(TikTokConnectionRecord.user_id == connection.user_id)
+                    .where(
+                        TikTokConnectionRecord.user_id == connection.user_id,
+                        TikTokConnectionRecord.open_id == connection.open_id,
+                    )
                     .with_for_update()
                 )
                 now = datetime.now(UTC)
+                other = self._disconnect_statement().where(TikTokConnectionRecord.user_id == connection.user_id)
+                if record:
+                    other = other.where(TikTokConnectionRecord.id != record.id)
+                session.execute(other)
                 if record is None:
                     record = TikTokConnectionRecord(
                         id=connection.id,
                         user_id=connection.user_id,
                         open_id=connection.open_id,
                         union_id=connection.union_id,
+                        username=connection.username,
                         display_name=connection.display_name,
                         avatar_url=connection.avatar_url,
                         encrypted_access_token=encrypted_access_token,
@@ -124,8 +135,8 @@ class TikTokRepository:
                     )
                     session.add(record)
                 else:
-                    record.open_id = connection.open_id
                     record.union_id = connection.union_id
+                    record.username = connection.username
                     record.display_name = connection.display_name
                     record.avatar_url = connection.avatar_url
                     record.encrypted_access_token = encrypted_access_token
@@ -144,8 +155,9 @@ class TikTokRepository:
 
     def update_tokens(
         self,
-        user_id: str,
+        connection_id: str,
         *,
+        previous_refresh_token: str,
         encrypted_access_token: str,
         encrypted_refresh_token: str,
         access_token_expires_at: datetime | None,
@@ -155,7 +167,13 @@ class TikTokRepository:
         try:
             with self._factory.begin() as session:
                 record = session.scalar(
-                    select(TikTokConnectionRecord).where(TikTokConnectionRecord.user_id == user_id).with_for_update()
+                    select(TikTokConnectionRecord)
+                    .where(
+                        TikTokConnectionRecord.id == connection_id,
+                        TikTokConnectionRecord.status == "connected",
+                        TikTokConnectionRecord.encrypted_refresh_token == previous_refresh_token,
+                    )
+                    .with_for_update()
                 )
                 if record is None:
                     return None
@@ -171,54 +189,93 @@ class TikTokRepository:
         except Exception:
             raise TikTokRepositoryError("TikTok connection storage is unavailable.") from None
 
-    def mark_reconnect_required(self, user_id: str) -> None:
+    def mark_reconnect_required(self, connection_id: str, previous_refresh_token: str) -> None:
         try:
             with self._factory.begin() as session:
                 session.execute(
                     update(TikTokConnectionRecord)
-                    .where(TikTokConnectionRecord.user_id == user_id)
+                    .where(
+                        TikTokConnectionRecord.id == connection_id,
+                        TikTokConnectionRecord.status == "connected",
+                        TikTokConnectionRecord.encrypted_refresh_token == previous_refresh_token,
+                    )
                     .values(status="reconnect_required", updated_at=datetime.now(UTC))
                 )
         except Exception:
             raise TikTokRepositoryError("TikTok connection storage is unavailable.") from None
 
-    def disconnect(self, user_id: str) -> bool:
+    @staticmethod
+    def _disconnect_statement():
+        return (
+            update(TikTokConnectionRecord)
+            .where(TikTokConnectionRecord.status != "disconnected")
+            .values(
+                encrypted_access_token="",
+                encrypted_refresh_token="",
+                access_token_expires_at=None,
+                refresh_token_expires_at=None,
+                status="disconnected",
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+    def disconnect(self, user_id: str) -> tuple[bool, str | None]:
         try:
             with self._factory.begin() as session:
-                result = session.execute(
-                    update(TikTokConnectionRecord)
-                    .where(TikTokConnectionRecord.user_id == user_id)
-                    .values(
-                        encrypted_access_token="",
-                        encrypted_refresh_token="",
-                        access_token_expires_at=None,
-                        refresh_token_expires_at=None,
-                        status="disconnected",
-                        updated_at=datetime.now(UTC),
-                    )
-                )
-                return bool(result.rowcount)
+                if not lock_connection_owner(session, user_id):
+                    return False, None
+                record = session.scalar(current_connection(TikTokConnectionRecord, user_id).with_for_update())
+                if record is None:
+                    return False, None
+                token = record.encrypted_access_token
+                session.execute(self._disconnect_statement().where(TikTokConnectionRecord.id == record.id))
+                return True, token or None
         except Exception:
             raise TikTokRepositoryError("TikTok connection storage is unavailable.") from None
 
-    def tracked_posts(self, user_id: str) -> list[dict]:
+    @staticmethod
+    def _current_posts(user_id: str, connection_id: str | None = None):
+        statement = (
+            select(TikTokTrackedPostRecord)
+            .join(TikTokConnectionRecord, TikTokConnectionRecord.id == TikTokTrackedPostRecord.connection_id)
+            .where(
+                TikTokTrackedPostRecord.user_id == user_id,
+                TikTokConnectionRecord.user_id == user_id,
+                TikTokConnectionRecord.status != "disconnected",
+            )
+        )
+        if connection_id is not None:
+            statement = statement.where(TikTokTrackedPostRecord.connection_id == connection_id)
+        return statement
+
+    def tracked_posts(self, user_id: str, *, connection_id: str | None = None) -> list[dict]:
         try:
             with self._factory() as session:
                 rows = session.scalars(
-                    select(TikTokTrackedPostRecord)
-                    .where(TikTokTrackedPostRecord.user_id == user_id)
-                    .order_by(TikTokTrackedPostRecord.published_at.desc(), TikTokTrackedPostRecord.created_at.desc())
+                    self._current_posts(user_id, connection_id).order_by(
+                        TikTokTrackedPostRecord.published_at.desc(), TikTokTrackedPostRecord.created_at.desc()
+                    )
                 ).all()
                 return [self._tracked(row) for row in rows]
         except Exception:
             raise TikTokRepositoryError("TikTok post storage is unavailable.") from None
 
-    def track_post(self, user_id: str, item: dict) -> dict:
+    def track_post(self, user_id: str, item: dict, *, connection_id: str | None = None) -> dict:
         try:
             with self._factory.begin() as session:
+                if not lock_connection_owner(session, user_id):
+                    raise TikTokRepositoryError("The PostBridge account no longer exists.")
+                statement = current_connection(TikTokConnectionRecord, user_id).where(
+                    TikTokConnectionRecord.status == "connected"
+                )
+                if connection_id is not None:
+                    statement = statement.where(TikTokConnectionRecord.id == connection_id)
+                connection = session.scalar(statement.with_for_update())
+                if connection is None:
+                    raise TikTokRepositoryError("TikTok is not connected.")
                 row = session.scalar(
                     select(TikTokTrackedPostRecord).where(
-                        TikTokTrackedPostRecord.user_id == user_id,
+                        TikTokTrackedPostRecord.connection_id == connection.id,
                         TikTokTrackedPostRecord.video_id == str(item["id"]),
                     )
                 )
@@ -226,6 +283,7 @@ class TikTokRepository:
                     row = TikTokTrackedPostRecord(
                         id=str(uuid4()),
                         user_id=user_id,
+                        connection_id=connection.id,
                         video_id=str(item["id"]),
                         caption="",
                         thumbnail_url=item.get("cover_image_url"),
@@ -242,27 +300,27 @@ class TikTokRepository:
         except Exception:
             raise TikTokRepositoryError("TikTok post storage is unavailable.") from None
 
-    def get_tracked_post(self, user_id: str, tracked_id: str) -> dict | None:
+    def get_tracked_post(self, user_id: str, tracked_id: str, *, connection_id: str | None = None) -> dict | None:
         try:
             with self._factory() as session:
                 row = session.scalar(
-                    select(TikTokTrackedPostRecord).where(
-                        TikTokTrackedPostRecord.user_id == user_id, TikTokTrackedPostRecord.id == tracked_id
-                    )
+                    self._current_posts(user_id, connection_id).where(TikTokTrackedPostRecord.id == tracked_id)
                 )
                 return self._tracked(row) if row else None
         except Exception:
             raise TikTokRepositoryError("TikTok post storage is unavailable.") from None
 
-    def refresh_tracked_post(self, user_id: str, tracked_id: str, item: dict) -> dict | None:
+    def refresh_tracked_post(
+        self, user_id: str, tracked_id: str, item: dict, *, connection_id: str | None = None
+    ) -> dict | None:
         try:
             with self._factory.begin() as session:
-                row = session.scalar(
-                    select(TikTokTrackedPostRecord).where(
-                        TikTokTrackedPostRecord.user_id == user_id,
-                        TikTokTrackedPostRecord.id == tracked_id,
-                    )
+                statement = self._current_posts(user_id, connection_id).where(
+                    TikTokTrackedPostRecord.id == tracked_id,
+                    TikTokTrackedPostRecord.video_id == str(item["id"]),
+                    TikTokConnectionRecord.status == "connected",
                 )
+                row = session.scalar(statement.with_for_update())
                 if row is None:
                     return None
                 self._apply_video(row, item)
@@ -274,13 +332,11 @@ class TikTokRepository:
     def delete_tracked_post(self, user_id: str, tracked_id: str) -> bool:
         try:
             with self._factory.begin() as session:
-                result = session.execute(
-                    delete(TikTokTrackedPostRecord).where(
-                        TikTokTrackedPostRecord.user_id == user_id,
-                        TikTokTrackedPostRecord.id == tracked_id,
-                    )
+                row = session.scalar(
+                    self._current_posts(user_id).where(TikTokTrackedPostRecord.id == tracked_id).with_for_update()
                 )
-                if result.rowcount:
+                if row:
+                    session.delete(row)
                     session.execute(
                         delete(InsightTextCacheRecord).where(
                             InsightTextCacheRecord.user_id == user_id,
@@ -293,7 +349,7 @@ class TikTokRepository:
                             ),
                         )
                     )
-                return bool(result.rowcount)
+                return row is not None
         except Exception:
             raise TikTokRepositoryError("TikTok post storage is unavailable.") from None
 
@@ -354,6 +410,7 @@ class TikTokRepository:
             user_id=record.user_id,
             open_id=record.open_id,
             union_id=record.union_id,
+            username=record.username,
             display_name=record.display_name,
             avatar_url=record.avatar_url,
             encrypted_access_token="",

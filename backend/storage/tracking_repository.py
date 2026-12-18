@@ -212,9 +212,10 @@ class TrackingRepository:
 
             statement = (
                 select(InstagramInsightCollectionJobRecord)
+                .join(InstagramMediaRecord, InstagramMediaRecord.id == InstagramInsightCollectionJobRecord.media_id)
                 .join(
                     InstagramConnectionRecord,
-                    InstagramConnectionRecord.user_id == InstagramInsightCollectionJobRecord.user_id,
+                    InstagramConnectionRecord.id == InstagramMediaRecord.account_id,
                 )
                 .where(
                     InstagramInsightCollectionJobRecord.status.in_({"pending", "retry", "blocked_reconnect"}),
@@ -226,7 +227,7 @@ class TrackingRepository:
                 .limit(limit)
             )
             if session.bind.dialect.name == "postgresql":
-                statement = statement.with_for_update(skip_locked=True)
+                statement = statement.with_for_update(of=InstagramInsightCollectionJobRecord, skip_locked=True)
             jobs = list(session.scalars(statement))
             for job in jobs:
                 job.status = "running"
@@ -330,13 +331,15 @@ class TrackingRepository:
             self._dead_letter(session, job, reason, current)
             return True
 
-    def block_reconnect(self, user_id: str, now: datetime | None = None) -> int:
+    def block_reconnect(self, account_id: str, now: datetime | None = None) -> int:
         current = _utc(now or datetime.now(UTC))
         with self.factory.begin() as session:
             result = session.execute(
                 update(InstagramInsightCollectionJobRecord)
                 .where(
-                    InstagramInsightCollectionJobRecord.user_id == user_id,
+                    InstagramInsightCollectionJobRecord.media_id.in_(
+                        select(InstagramMediaRecord.id).where(InstagramMediaRecord.account_id == account_id)
+                    ),
                     InstagramInsightCollectionJobRecord.status.in_({"pending", "retry", "running"}),
                 )
                 .values(

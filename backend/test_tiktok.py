@@ -48,6 +48,11 @@ def tiktok_environment(monkeypatch):
     monkeypatch.setenv("POSTBRIDGE_PUBLIC_API_URL", "https://api.example.test")
     monkeypatch.setenv("POSTBRIDGE_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setenv("FRONTEND_BASE_URL", "https://app.example.test")
+    repository.upsert_connection(
+        _connection(),
+        encrypted_access_token=tiktok.encrypt_token("test"),
+        encrypted_refresh_token=tiktok.encrypt_token("test"),
+    )
     try:
         yield repository
     finally:
@@ -492,6 +497,7 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
         user.id,
         "tiktok",
         insight_texts.tiktok_insight_posts(tiktok_environment.tracked_posts(user.id)),
+        connection_id=tiktok_environment.get_connection(user.id).id,
         generate=True,
         generator=lambda _: json.dumps(
             {
@@ -543,7 +549,7 @@ def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch
     monkeypatch.setattr(
         tiktok_api,
         "fetch_user_info",
-        lambda token: {
+        lambda token, *, include_username: {
             "open_id": "open-1",
             "union_id": "union-1",
             "display_name": "Creator",

@@ -35,11 +35,11 @@ def load_tracked_items(
     """
 
     content = repository or get_content_repository()
-    tracked = content.tracked(user_id, active_only=active_only)
+    if account is None or getattr(account, "status", None) == "disconnected":
+        return [], {}
+    media_by_id = {item.id: item for item in content.media_for_account(account.id)}
+    tracked = [item for item in content.tracked(user_id, active_only=active_only) if item.media_id in media_by_id]
     media_ids = list(dict.fromkeys(item.media_id for item in tracked))
-    media_by_id: dict[str, Any] = {}
-    if account is not None:
-        media_by_id = {item.id: item for item in content.media_for_account(account.id)}
 
     snapshots_by_media: dict[str, list[Any]] = defaultdict(list)
     for snapshot in content.snapshots(media_ids):
@@ -48,9 +48,11 @@ def load_tracked_items(
         snapshots.sort(key=lambda item: _aware(item.captured_at))
 
     comments_by_tracked: dict[str, list[Any]] = defaultdict(list)
-    if include_comments:
+    if include_comments and tracked:
+        tracked_ids = {item.id for item in tracked}
         for comment in content.comments(user_id, None):
-            comments_by_tracked[comment.tracked_post_id].append(comment)
+            if comment.tracked_post_id in tracked_ids:
+                comments_by_tracked[comment.tracked_post_id].append(comment)
 
     items = []
     for tracking in tracked:

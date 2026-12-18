@@ -159,6 +159,7 @@ def public_connection(connection: TikTokConnection | None) -> dict:
         "connected": connection.status == "connected",
         "configured": tiktok_configured(),
         "status": connection.status,
+        "username": connection.username,
         "display_name": connection.display_name,
         "avatar_url": connection.avatar_url,
         "scopes": connection.scopes,
@@ -200,38 +201,37 @@ def access_token_for(connection: TikTokConnection) -> str:
             raise _service_error(exc) from None
 
     with _TOKEN_REFRESH_LOCK:
-        refreshed_connection = stored_connection(connection.user_id)
-        if (
-            refreshed_connection
-            and refreshed_connection.access_token_expires_at
-            and refreshed_connection.access_token_expires_at > datetime.now(UTC) + timedelta(minutes=15)
-        ):
-            try:
-                refreshed_tokens = repository.get_encrypted_tokens(refreshed_connection.id)
-                if refreshed_tokens:
-                    return decrypt_token(refreshed_tokens[0])
-            except TikTokServiceError as exc:
-                raise _service_error(exc) from None
-            except TikTokRepositoryError:
-                raise _repository_error() from None
+        current = active_connection(connection.user_id)
+        if current.id != connection.id:
+            raise HTTPException(status_code=409, detail={"code": "tiktok_connection_changed"})
         try:
+            tokens = repository.get_encrypted_tokens(current.id)
+            if not tokens:
+                raise HTTPException(status_code=401, detail={"code": "tiktok_reconnect_required"})
+            if current.access_token_expires_at is None or current.access_token_expires_at > (
+                datetime.now(UTC) + timedelta(minutes=15)
+            ):
+                return decrypt_token(tokens[0])
             refresh_token = decrypt_token(tokens[1])
             payload = refresh_access_token(refresh_token)
             access_token = str(payload["access_token"])
             rotated_refresh_token = str(payload["refresh_token"])
-            repository.update_tokens(
-                connection.user_id,
+            updated = repository.update_tokens(
+                current.id,
+                previous_refresh_token=tokens[1],
                 encrypted_access_token=encrypt_token(access_token),
                 encrypted_refresh_token=encrypt_token(rotated_refresh_token),
                 access_token_expires_at=token_expiry(payload, "expires_in"),
                 refresh_token_expires_at=token_expiry(payload, "refresh_expires_in"),
-                scopes=granted_scopes(payload) or connection.scopes,
+                scopes=granted_scopes(payload) or current.scopes,
             )
+            if updated is None:
+                raise HTTPException(status_code=409, detail={"code": "tiktok_connection_changed"})
             return access_token
         except TikTokServiceError as exc:
             if exc.code in {"tiktok_token_invalid", "tiktok_token_refresh_failed"}:
                 try:
-                    repository.mark_reconnect_required(connection.user_id)
+                    repository.mark_reconnect_required(current.id, tokens[1])
                 except TikTokRepositoryError:
                     pass
             raise _service_error(exc) from None
@@ -278,24 +278,25 @@ def connect_callback(
         token_payload = exchange_authorization_code(code)
         access_token = str(token_payload["access_token"])
         refresh_token = str(token_payload["refresh_token"])
-        profile = fetch_user_info(access_token)
+        scopes = granted_scopes(token_payload)
+        profile = fetch_user_info(access_token, include_username="user.info.profile" in scopes)
         open_id = str(token_payload["open_id"])
         if str(profile.get("open_id")) != open_id:
             raise TikTokServiceError("tiktok_profile_mismatch", "TikTok profile verification failed.", 502)
         now = datetime.now(UTC)
-        existing = stored_connection(user_id)
         connection_value = TikTokConnection(
-            id=existing.id if existing else str(uuid4()),
+            id=str(uuid4()),
             user_id=user_id,
             open_id=open_id,
             union_id=str(profile["union_id"]) if profile.get("union_id") else None,
+            username=profile.get("username"),
             display_name=str(profile["display_name"]),
             avatar_url=str(profile["avatar_url"]) if profile.get("avatar_url") else None,
             access_token_expires_at=token_expiry(token_payload, "expires_in"),
             refresh_token_expires_at=token_expiry(token_payload, "refresh_expires_in"),
-            scopes=granted_scopes(token_payload),
+            scopes=scopes,
             status="connected",
-            connected_at=existing.connected_at if existing else now,
+            connected_at=now,
             updated_at=now,
         )
         get_tiktok_repository().upsert_connection(
@@ -315,18 +316,17 @@ def connect_callback(
 
 @router.delete("/connection")
 def disconnect(user: AuthenticatedUser = Depends(require_user)) -> dict:
-    connection_value = stored_connection(user.id)
-    if connection_value and connection_value.status == "connected":
-        try:
-            revoke_access_token(access_token_for(connection_value))
-        except (HTTPException, TikTokServiceError):
-            # Local disconnection must remain available when TikTok is temporarily
-            # unavailable or the provider token has already expired.
-            pass
     try:
-        return {"disconnected": get_tiktok_repository().disconnect(user.id)}
+        disconnected, encrypted_token = get_tiktok_repository().disconnect(user.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
+    if encrypted_token:
+        try:
+            revoke_access_token(decrypt_token(encrypted_token))
+        except TikTokServiceError:
+            # Local disconnection succeeds even if TikTok cannot revoke the token.
+            pass
+    return {"disconnected": disconnected}
 
 
 @router.get("/creator-info")
@@ -367,11 +367,17 @@ def media(user: AuthenticatedUser = Depends(require_user)) -> dict:
 
 @router.get("/tracked")
 def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_tasks: BackgroundTasks = None) -> dict:
+    connection_value = stored_connection(user.id)
     try:
-        items = get_tiktok_repository().tracked_posts(user.id)
+        items = (
+            get_tiktok_repository().tracked_posts(user.id, connection_id=connection_value.id)
+            if connection_value
+            else []
+        )
     except TikTokRepositoryError:
         raise _repository_error() from None
-    stale = _stale_tiktok_posts(items) if background_tasks is not None else []
+    can_refresh = background_tasks is not None and connection_value and connection_value.status == "connected"
+    stale = _stale_tiktok_posts(items) if can_refresh else []
     if stale:
         background_tasks.add_task(_refresh_stale_tiktok_metrics, user.id)
     now = datetime.now(UTC)
@@ -383,8 +389,13 @@ def tracked_posts(user: AuthenticatedUser = Depends(require_user), background_ta
             if item["views"] is not None and is_post_mature(item["published_at"], now)
         }
     )
-    insight = build_account_insight(user.id, "tiktok", tiktok_insight_posts(items, now))
-    if insight["insight_status"] == "pending" and background_tasks is not None and not stale:
+    insight = build_account_insight(
+        user.id,
+        "tiktok",
+        tiktok_insight_posts(items, now),
+        connection_id=connection_value.id if connection_value else None,
+    )
+    if insight["insight_status"] == "pending" and can_refresh and not stale:
         background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
     return {
         "items": [{**item, "rank": ranks.get(item["id"])} for item in items],
@@ -409,7 +420,7 @@ def _refresh_stale_tiktok_metrics(user_id: str) -> None:
         connection_value = stored_connection(user_id)
         if not connection_value or connection_value.status != "connected":
             return
-        stale = _stale_tiktok_posts(repository.tracked_posts(user_id))[:20]
+        stale = _stale_tiktok_posts(repository.tracked_posts(user_id, connection_id=connection_value.id))[:20]
         if not stale:
             return
         videos = fetch_videos_by_ids(
@@ -419,7 +430,7 @@ def _refresh_stale_tiktok_metrics(user_id: str) -> None:
         by_id = {str(item.get("id")): item for item in videos if item.get("id")}
         for item in stale:
             if video := by_id.get(item["video_id"]):
-                repository.refresh_tracked_post(user_id, item["id"], video)
+                repository.refresh_tracked_post(user_id, item["id"], video, connection_id=connection_value.id)
     except (TikTokServiceError, TikTokRepositoryError, HTTPException):
         # Existing metrics remain available while the provider is unavailable.
         pass
@@ -443,7 +454,7 @@ def track_post(
             raise HTTPException(
                 status_code=404, detail={"code": "tiktok_video_not_found", "message": "TikTok post was not found."}
             )
-        post = get_tiktok_repository().track_post(user.id, video)
+        post = get_tiktok_repository().track_post(user.id, video, connection_id=connection_value.id)
         if background_tasks is not None:
             background_tasks.add_task(refresh_account_insight, user.id, "tiktok")
         return post
@@ -455,9 +466,14 @@ def track_post(
 
 @router.get("/tracked/{tracked_id}", response_model=TikTokTrackedDetail)
 def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user)) -> dict:
+    connection_value = stored_connection(user.id)
     try:
         repository = get_tiktok_repository()
-        post = repository.get_tracked_post(user.id, tracked_id)
+        post = (
+            repository.get_tracked_post(user.id, tracked_id, connection_id=connection_value.id)
+            if connection_value
+            else None
+        )
     except TikTokRepositoryError:
         raise _repository_error() from None
     if post is None:
@@ -465,7 +481,7 @@ def tracked_post(tracked_id: str, user: AuthenticatedUser = Depends(require_user
             status_code=404, detail={"code": "tiktok_tracked_post_not_found", "message": "TikTok post was not found."}
         )
     try:
-        items = repository.tracked_posts(user.id)
+        items = repository.tracked_posts(user.id, connection_id=connection_value.id)
     except TikTokRepositoryError:
         raise _repository_error() from None
     analysis = _tiktok_analysis(post, items, user_id=user.id)
@@ -479,7 +495,7 @@ def refresh_tracked_post(
     connection_value = active_connection(user.id)
     repository = get_tiktok_repository()
     try:
-        stored = repository.get_tracked_post(user.id, tracked_id)
+        stored = repository.get_tracked_post(user.id, tracked_id, connection_id=connection_value.id)
         if stored is None:
             raise HTTPException(
                 status_code=404,
@@ -491,13 +507,13 @@ def refresh_tracked_post(
                 status_code=404,
                 detail={"code": "tiktok_video_not_found", "message": "TikTok post was not found."},
             )
-        refreshed = repository.refresh_tracked_post(user.id, tracked_id, videos[0])
+        refreshed = repository.refresh_tracked_post(user.id, tracked_id, videos[0], connection_id=connection_value.id)
         if refreshed is None:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "tiktok_tracked_post_not_found", "message": "TikTok post was not found."},
             )
-        items = repository.tracked_posts(user.id)
+        items = repository.tracked_posts(user.id, connection_id=connection_value.id)
         analysis = _tiktok_analysis(refreshed, items, user_id=user.id)
         if background_tasks is not None and (
             analysis["summary_status"] == "pending" or analysis["comparison_feedback_status"] == "pending"

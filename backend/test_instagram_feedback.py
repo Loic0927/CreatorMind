@@ -329,7 +329,7 @@ def test_write_side_gate_generates_after_milestone_picker_or_manual_capture(
     entries, _ = cache
     published = NOW - timedelta(hours=age_hours)
     selected = _item(published=published, captured=published + timedelta(hours=snapshot_age_hours), milestone=milestone)
-    account = SimpleNamespace(instagram_user_id="ig", scopes=[], session_sync_error=None)
+    account = SimpleNamespace(instagram_user_id="ig", scopes=[], session_sync_error=None, status="connected")
     monkeypatch.setattr(report, "get_instagram_repository", lambda: SimpleNamespace(get_connection=lambda _: account))
     monkeypatch.setattr(report, "load_tracked_items", lambda *_, **__: ([selected], {}))
     monkeypatch.setattr(report, "instagram_comment_ingestion_enabled", lambda *_: False)
@@ -360,7 +360,10 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     peers = [_item(f"peer-{index}", views=900 + 100 * index) for index in range(6)]
     items = [waiting, selected, *peers[:5]]
     account = SimpleNamespace(
-        instagram_user_id="ig", scopes=["instagram_business_manage_comments"], session_sync_error=None
+        instagram_user_id="ig",
+        scopes=["instagram_business_manage_comments"],
+        session_sync_error=None,
+        status="connected",
     )
     monkeypatch.setattr(report, "get_instagram_repository", lambda: SimpleNamespace(get_connection=lambda _: account))
     monkeypatch.setattr(report, "load_tracked_items", lambda *_, **__: (items, {}))
@@ -416,7 +419,7 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
 def test_refresh_unlocks_other_ready_reports_when_the_sixth_peer_becomes_ready(cache, monkeypatch):
     entries, _ = cache
     items = [_item(f"post-{index}", views=900 + 100 * index) for index in range(6)]
-    account = SimpleNamespace(instagram_user_id="ig", scopes=[], session_sync_error=None)
+    account = SimpleNamespace(instagram_user_id="ig", scopes=[], session_sync_error=None, status="connected")
     monkeypatch.setattr(report, "get_instagram_repository", lambda: SimpleNamespace(get_connection=lambda _: account))
     monkeypatch.setattr(report, "load_tracked_items", lambda *_, **__: (items, {}))
     monkeypatch.setattr(report, "instagram_comment_ingestion_enabled", lambda *_: False)

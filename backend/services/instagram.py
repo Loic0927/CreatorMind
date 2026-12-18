@@ -363,14 +363,16 @@ def refresh_long_lived_token(long_lived_token: str) -> dict[str, Any]:
 
 
 def fetch_instagram_profile(access_token: str) -> dict[str, Any]:
-    payload = _request_json(
-        "GET",
-        f"{INSTAGRAM_GRAPH_URL}/me",
-        query={
-            "fields": "id,username,account_type,media_count",
-            "access_token": access_token,
-        },
-    )
+    fields = "id,username,account_type,media_count"
+    url = f"{INSTAGRAM_GRAPH_URL}/me"
+    try:
+        payload = _request_json(
+            "GET", url, query={"fields": f"{fields},profile_picture_url", "access_token": access_token}
+        )
+    except InstagramServiceError as exc:
+        if exc.code not in {"instagram_request_rejected", "instagram_permission_required"}:
+            raise
+        payload = _request_json("GET", url, query={"fields": fields, "access_token": access_token})
     if not payload.get("id") or not payload.get("username"):
         raise InstagramServiceError(
             "instagram_profile_failed",

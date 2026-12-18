@@ -221,7 +221,7 @@ def test_worker_refreshes_derived_caches_after_a_completed_capture(monkeypatch):
         due_at=NOW,
         attempt_count=0,
     )
-    media = SimpleNamespace(id="media-1", instagram_media_id="provider-media-1", media_type="IMAGE")
+    media = SimpleNamespace(id="media-1", account_id="a", instagram_media_id="provider-media-1", media_type="IMAGE")
 
     class Queue:
         def claim_due(self, worker_id, limit, now):
@@ -272,7 +272,7 @@ def test_worker_retries_unexpected_snapshot_failures(monkeypatch):
         due_at=NOW,
         attempt_count=1,
     )
-    media = SimpleNamespace(id="media-1", instagram_media_id="provider-media-1", media_type="IMAGE")
+    media = SimpleNamespace(id="media-1", account_id="a", instagram_media_id="provider-media-1", media_type="IMAGE")
 
     class Queue:
         def claim_due(self, worker_id, limit, now):
@@ -319,6 +319,7 @@ def test_token_refresh_failure_is_logged(monkeypatch):
 
     account_value = SimpleNamespace(
         id="account-1",
+        status="connected",
         token_expires_at=NOW - timedelta(hours=1),
     )
     monkeypatch.setattr(sync, "get_instagram_repository", lambda: Repository())

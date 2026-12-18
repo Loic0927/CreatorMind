@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config import is_production
 from backend.storage import json_store, token_store
+from backend.storage.connection_queries import current_connection, lock_connection_owner
 from backend.storage.database import database_url
 from backend.storage.models import InstagramAccount, InstagramDataDeletionRequest
 from backend.storage.sql_models import (
@@ -54,7 +55,11 @@ class InstagramRepository(Protocol):
 
     def get_encrypted_token(self, connection_id: str) -> str | None: ...
 
-    def delete_connection(self, user_id: str) -> bool: ...
+    def disconnect(self, user_id: str) -> bool: ...
+
+    def rotate_token(
+        self, connection_id: str, previous_token: str, encrypted_token: str, expires_at: datetime | None
+    ) -> bool: ...
 
     def deauthorize_instagram_user(self, instagram_user_id: str) -> int: ...
 
@@ -68,7 +73,7 @@ class InstagramRepository(Protocol):
     def get_data_deletion_request(self, code: str) -> InstagramDataDeletionRequest | None: ...
 
     def mark_session_sync(
-        self, user_id: str, synced_at: datetime | None, error: str | None
+        self, connection_id: str, synced_at: datetime | None, error: str | None
     ) -> InstagramAccount | None: ...
 
 
@@ -132,9 +137,7 @@ class SQLAlchemyInstagramRepository:
     def get_connection(self, user_id: str) -> InstagramAccount | None:
         try:
             with self._session_factory() as session:
-                record = session.scalar(
-                    select(InstagramConnectionRecord).where(InstagramConnectionRecord.user_id == user_id)
-                )
+                record = session.scalar(current_connection(InstagramConnectionRecord, user_id))
                 return self._to_account(record) if record else None
         except Exception:
             raise InstagramRepositoryError("PostBridge database operation failed.") from None
@@ -147,18 +150,31 @@ class SQLAlchemyInstagramRepository:
     ) -> InstagramAccount:
         try:
             with self._session_factory.begin() as session:
+                if encrypted_token and not lock_connection_owner(session, account.user_id):
+                    raise InstagramRepositoryError("The PostBridge account no longer exists.")
                 record = session.scalar(
-                    select(InstagramConnectionRecord).where(InstagramConnectionRecord.user_id == account.user_id)
+                    select(InstagramConnectionRecord)
+                    .where(
+                        InstagramConnectionRecord.user_id == account.user_id,
+                        InstagramConnectionRecord.instagram_user_id == account.instagram_user_id,
+                    )
+                    .with_for_update()
                 )
                 now = datetime.now(UTC)
+                if encrypted_token:
+                    other = self._disconnect_statement().where(InstagramConnectionRecord.user_id == account.user_id)
+                    if record:
+                        other = other.where(InstagramConnectionRecord.id != record.id)
+                    session.execute(other)
                 if record is None:
                     if not encrypted_token:
-                        raise InstagramRepositoryError("An encrypted Instagram token is required.")
+                        return account
                     record = InstagramConnectionRecord(
                         id=account.id,
                         user_id=account.user_id,
                         instagram_user_id=account.instagram_user_id,
                         username=account.username,
+                        profile_picture_url=account.profile_picture_url,
                         account_type=account.account_type,
                         media_count=account.media_count,
                         encrypted_access_token=encrypted_token,
@@ -172,19 +188,19 @@ class SQLAlchemyInstagramRepository:
                         updated_at=now,
                     )
                     session.add(record)
-                else:
-                    record.instagram_user_id = account.instagram_user_id
+                elif encrypted_token or (record.id == account.id and record.status != "disconnected"):
                     record.username = account.username
+                    record.profile_picture_url = account.profile_picture_url
                     record.account_type = account.account_type
                     record.media_count = account.media_count
                     if encrypted_token:
                         record.encrypted_access_token = encrypted_token
-                    record.token_expires_at = account.token_expires_at
-                    if scopes is not None:
-                        record.scopes = list(scopes)
-                    record.status = account.status
-                    record.session_synced_at = account.session_synced_at
-                    record.session_sync_error = account.session_sync_error
+                        record.token_expires_at = account.token_expires_at
+                        record.scopes = list(scopes if scopes is not None else account.scopes)
+                        record.status = "connected"
+                        record.session_sync_error = None
+                    elif account.status == "reconnect_required":
+                        record.status = "reconnect_required"
                     # tracking_start_at is deliberately immutable across re-authorization.
                     record.updated_at = now
                 session.flush()
@@ -194,13 +210,13 @@ class SQLAlchemyInstagramRepository:
         except Exception:
             raise InstagramRepositoryError("PostBridge database operation failed.") from None
 
-    def mark_session_sync(self, user_id: str, synced_at: datetime | None, error: str | None) -> InstagramAccount | None:
+    def mark_session_sync(
+        self, connection_id: str, synced_at: datetime | None, error: str | None
+    ) -> InstagramAccount | None:
         try:
             with self._session_factory.begin() as session:
-                record = session.scalar(
-                    select(InstagramConnectionRecord).where(InstagramConnectionRecord.user_id == user_id)
-                )
-                if record is None:
+                record = session.get(InstagramConnectionRecord, connection_id, with_for_update=True)
+                if record is None or record.status == "disconnected":
                     return None
                 record.session_synced_at = synced_at
                 record.session_sync_error = error
@@ -228,11 +244,49 @@ class SQLAlchemyInstagramRepository:
         except Exception:
             raise InstagramRepositoryError("PostBridge database operation failed.") from None
 
-    def delete_connection(self, user_id: str) -> bool:
+    def rotate_token(
+        self, connection_id: str, previous_token: str, encrypted_token: str, expires_at: datetime | None
+    ) -> bool:
         try:
             with self._session_factory.begin() as session:
                 result = session.execute(
-                    delete(InstagramConnectionRecord).where(InstagramConnectionRecord.user_id == user_id)
+                    update(InstagramConnectionRecord)
+                    .where(
+                        InstagramConnectionRecord.id == connection_id,
+                        InstagramConnectionRecord.status == "connected",
+                        InstagramConnectionRecord.encrypted_access_token == previous_token,
+                    )
+                    .values(
+                        encrypted_access_token=encrypted_token,
+                        token_expires_at=expires_at,
+                        updated_at=datetime.now(UTC),
+                    )
+                )
+                return bool(result.rowcount)
+        except Exception:
+            raise InstagramRepositoryError("PostBridge database operation failed.") from None
+
+    @staticmethod
+    def _disconnect_statement():
+        return (
+            update(InstagramConnectionRecord)
+            .where(InstagramConnectionRecord.status != "disconnected")
+            .values(
+                status="disconnected",
+                encrypted_access_token="",
+                token_expires_at=None,
+                session_sync_error=None,
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+    def disconnect(self, user_id: str) -> bool:
+        try:
+            with self._session_factory.begin() as session:
+                if not lock_connection_owner(session, user_id):
+                    return False
+                result = session.execute(
+                    self._disconnect_statement().where(InstagramConnectionRecord.user_id == user_id)
                 )
                 return bool(result.rowcount)
         except Exception:
@@ -243,17 +297,7 @@ class SQLAlchemyInstagramRepository:
         try:
             with self._session_factory.begin() as session:
                 result = session.execute(
-                    update(InstagramConnectionRecord)
-                    .where(InstagramConnectionRecord.instagram_user_id == instagram_user_id)
-                    .values(
-                        status="disconnected",
-                        # This column is NOT NULL, so an empty value is the
-                        # safe erased-token representation.
-                        encrypted_access_token="",
-                        token_expires_at=None,
-                        session_sync_error=None,
-                        updated_at=datetime.now(UTC),
-                    )
+                    self._disconnect_statement().where(InstagramConnectionRecord.instagram_user_id == instagram_user_id)
                 )
                 return int(result.rowcount or 0)
         except Exception:
@@ -310,8 +354,22 @@ class SQLAlchemyInstagramRepository:
                     session.execute(
                         delete(InstagramCommentRecord).where(InstagramCommentRecord.tracked_post_id.in_(tracked_ids))
                     )
+                    session.execute(
+                        delete(InsightTextCacheRecord).where(InsightTextCacheRecord.tracked_post_id.in_(tracked_ids))
+                    )
+                for connection in connections:
+                    session.execute(
+                        delete(InsightTextCacheRecord).where(
+                            InsightTextCacheRecord.user_id == connection.user_id,
+                            InsightTextCacheRecord.cache_key.in_(
+                                (
+                                    f"account_insight:instagram:{connection.id}",
+                                    f"reflection:latest-post:{connection.id}",
+                                )
+                            ),
+                        )
+                    )
                 if user_ids:
-                    session.execute(delete(InsightTextCacheRecord).where(InsightTextCacheRecord.user_id.in_(user_ids)))
                     # OAuth states are Instagram authorization artifacts, not
                     # PostBridge account data, so remove them too.
                     session.execute(delete(OAuthStateRecord).where(OAuthStateRecord.user_id.in_(user_ids)))
@@ -355,7 +413,7 @@ class SQLAlchemyInstagramRepository:
             user_id=record.user_id,
             instagram_user_id=record.instagram_user_id,
             username=record.username,
-            profile_picture_url=None,
+            profile_picture_url=record.profile_picture_url,
             account_type=record.account_type,
             media_count=record.media_count,
             encrypted_access_token="",
@@ -416,6 +474,29 @@ class LocalDevelopmentInstagramRepository:
         encrypted_token: str | None = None,
         scopes: list[str] | None = None,
     ) -> InstagramAccount:
+        previous = next(
+            (
+                item
+                for item in self.list_connections()
+                if item.user_id == account.user_id and item.instagram_user_id == account.instagram_user_id
+            ),
+            None,
+        )
+        if encrypted_token:
+            current = self.get_connection(account.user_id)
+            if current and current.instagram_user_id != account.instagram_user_id:
+                self.disconnect(account.user_id)
+            if previous:
+                account = account.model_copy(
+                    update={
+                        "id": previous.id,
+                        "connected_at": previous.connected_at,
+                        "tracking_start_at": previous.tracking_start_at,
+                        "session_synced_at": previous.session_synced_at,
+                    }
+                )
+        elif previous and (previous.status == "disconnected" or previous.id != account.id):
+            return previous
         stored = account.model_copy(
             update={
                 "encrypted_access_token": "",
@@ -434,15 +515,32 @@ class LocalDevelopmentInstagramRepository:
     def get_encrypted_token(self, connection_id: str) -> str | None:
         return token_store.get_encrypted_token(connection_id)
 
-    def delete_connection(self, user_id: str) -> bool:
+    def rotate_token(
+        self, connection_id: str, previous_token: str, encrypted_token: str, expires_at: datetime | None
+    ) -> bool:
+        account = next(
+            (item for item in self.list_connections() if item.id == connection_id and item.status == "connected"), None
+        )
+        if account is None or self.get_encrypted_token(connection_id) != previous_token:
+            return False
+        self.upsert_connection(account.model_copy(update={"token_expires_at": expires_at}), encrypted_token)
+        return True
+
+    def disconnect(self, user_id: str) -> bool:
         existing = json_store.get_instagram_account(user_id)
         if not existing:
             return False
 
-        def mutate(store):
-            store.instagram_accounts = [item for item in store.instagram_accounts if item.user_id != user_id]
-
-        json_store.update_store(mutate)
+        json_store.upsert_instagram_account(
+            existing.model_copy(
+                update={
+                    "status": "disconnected",
+                    "encrypted_access_token": "",
+                    "token_expires_at": None,
+                    "session_sync_error": None,
+                }
+            )
+        )
         token_store.delete_encrypted_token(existing.id)
         return True
 
@@ -485,8 +583,13 @@ class LocalDevelopmentInstagramRepository:
     def get_data_deletion_request(self, code: str) -> InstagramDataDeletionRequest | None:
         return json_store.get_instagram_data_deletion_request(code)
 
-    def mark_session_sync(self, user_id: str, synced_at: datetime | None, error: str | None) -> InstagramAccount | None:
-        existing = self.get_connection(user_id)
+    def mark_session_sync(
+        self, connection_id: str, synced_at: datetime | None, error: str | None
+    ) -> InstagramAccount | None:
+        existing = next(
+            (item for item in self.list_connections() if item.id == connection_id and item.status != "disconnected"),
+            None,
+        )
         if existing is None:
             return None
         updated = existing.model_copy(

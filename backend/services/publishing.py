@@ -16,7 +16,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from backend.services.instagram import InstagramServiceError, publish_instagram_image, publish_instagram_reel
 from backend.services.tiktok import TikTokServiceError, utf16_length
-from backend.storage.content_repository import ContentRepository, get_content_repository
+from backend.storage.content_repository import ContentRepository, get_content_repository, instagram_media_key
 from backend.storage.models import InstagramMedia
 from backend.storage.oci_object_storage import (
     OCIStorageConfigurationError,
@@ -247,7 +247,7 @@ class InstagramPublishingAdapter(PublishingAdapter):
             item = publisher(self._token_loader(account), account.instagram_user_id, media_url, full_caption)
             now = datetime.now(UTC)
             media_item = InstagramMedia(
-                id=f"instagram:{item['id']}",
+                id=instagram_media_key(account.id, str(item["id"])),
                 account_id=account.id,
                 instagram_media_id=str(item["id"]),
                 media_type=str(item.get("media_type", "IMAGE")),

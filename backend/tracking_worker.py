@@ -21,7 +21,7 @@ from backend.services.instagram import (
     safe_raw_metrics,
 )
 from backend.services.instagram_sync import usable_token
-from backend.storage.content_repository import get_content_repository
+from backend.storage.content_repository import get_content_repository, instagram_media_key
 from backend.storage.instagram_repository import get_instagram_repository
 from backend.storage.models import InstagramInsightSnapshot, InstagramMedia
 from backend.storage.tracking_repository import get_tracking_repository, retry_delay_seconds
@@ -64,7 +64,7 @@ def detect_new_media(now: datetime | None = None) -> dict[str, int]:
             upstream = fetch_instagram_media(token)
             items = [
                 InstagramMedia(
-                    id=f"instagram:{item['id']}",
+                    id=instagram_media_key(account.id, str(item["id"])),
                     account_id=account.id,
                     instagram_media_id=str(item["id"]),
                     media_type=str(item.get("media_type", "UNKNOWN")),
@@ -113,8 +113,8 @@ def collect_due(now: datetime | None = None, worker_id: str | None = None) -> di
         account = None
         try:
             account = instagram.get_connection(job.user_id)
-            if not account or account.status != "connected":
-                queue.block_reconnect(job.user_id, current)
+            if not account or account.id != media.account_id or account.status != "connected":
+                queue.block_reconnect(media.account_id, current)
                 counts["blocked"] += 1
                 LOGGER.info(
                     "milestone_blocked_reconnect tracked_post_id=%s milestone=%s",
@@ -174,7 +174,7 @@ def collect_due(now: datetime | None = None, worker_id: str | None = None) -> di
                     instagram.upsert_connection(
                         account.model_copy(update={"status": "reconnect_required", "last_error": exc.code})
                     )
-                queue.block_reconnect(job.user_id, current)
+                queue.block_reconnect(media.account_id, current)
                 counts["blocked"] += 1
                 LOGGER.info(
                     "milestone_blocked_reconnect tracked_post_id=%s milestone=%s",

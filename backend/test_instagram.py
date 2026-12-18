@@ -887,8 +887,10 @@ def test_tracked_detail_requires_consent_for_comment_summary_but_keeps_safe_item
 def test_account_insights_reads_cached_suggestion_once_without_generation(monkeypatch):
     now = datetime.now(UTC)
     items = [_api_item(str(index), now - timedelta(minutes=index), views=100 + index) for index in range(7)]
-    content = _CacheContent({("user-1", "reflection:latest-post"): SimpleNamespace(text="Reflection: Stored text.")})
-    account = SimpleNamespace(status="connected", session_sync_error=None)
+    content = _CacheContent(
+        {("user-1", "reflection:latest-post:account-1"): SimpleNamespace(text="Reflection: Stored text.")}
+    )
+    account = SimpleNamespace(id="account-1", status="connected", session_sync_error=None)
     build_calls = []
     original_build = instagram_api.build_account_insights
 
@@ -917,7 +919,7 @@ def test_account_insights_reads_cached_suggestion_once_without_generation(monkey
     assert pending["next_post_suggestion"] is None
     assert pending["next_post_suggestion_status"] == "pending"
 
-    content.caches[("user-1", "reflection:latest-post")] = SimpleNamespace(text="")
+    content.caches[("user-1", "reflection:latest-post:account-1")] = SimpleNamespace(text="")
     resolved_empty = instagram_api.account_insights(user)
     assert resolved_empty["next_post_suggestion_status"] == "none"
 
@@ -927,7 +929,7 @@ def test_account_insights_returns_structured_text_with_live_post_data(monkeypatc
     items = [_api_item(str(i), now, views=100 * i) for i in range(1, 7)]
     content = _CacheContent(
         {
-            ("user-1", "account_insight:instagram"): SimpleNamespace(
+            ("user-1", "account_insight:instagram:account-1"): SimpleNamespace(
                 prompt_version=insight_texts.INSIGHT_VERSION,
                 text='{"best":"tracked-6","weakest":["tracked-1","tracked-2"],"text":'
                 '{"strengths":["Saved strength."],"weaknesses":["Saved contrast."],'
@@ -936,7 +938,11 @@ def test_account_insights_returns_structured_text_with_live_post_data(monkeypatc
         }
     )
     items[-1]["media"].thumbnail_url = "https://example.test/latest.jpg"
-    monkeypatch.setattr(instagram_api, "stored_connection", lambda _: None)
+    monkeypatch.setattr(
+        instagram_api,
+        "stored_connection",
+        lambda _: SimpleNamespace(id="account-1", status="connected", session_sync_error=None),
+    )
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
     monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
     monkeypatch.setattr(instagram_api, "load_tracked_items", lambda *args, **kwargs: (items, {}))
@@ -954,8 +960,10 @@ def test_account_insights_returns_structured_text_with_live_post_data(monkeypatc
 def test_account_insights_hides_cached_suggestion_when_consent_is_revoked(monkeypatch):
     now = datetime.now(UTC)
     items = [_api_item(str(index), now - timedelta(minutes=index), views=100 + index) for index in range(7)]
-    content = _CacheContent({("user-1", "reflection:latest-post"): SimpleNamespace(text="Reflection: Old cache.")})
-    account = SimpleNamespace(status="connected", session_sync_error=None)
+    content = _CacheContent(
+        {("user-1", "reflection:latest-post:account-1"): SimpleNamespace(text="Reflection: Old cache.")}
+    )
+    account = SimpleNamespace(id="account-1", status="connected", session_sync_error=None)
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _user_id: False)
     monkeypatch.setattr(instagram_api, "stored_connection", lambda _user_id: account)
     monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
@@ -971,7 +979,9 @@ def test_account_insights_hides_cached_suggestion_when_consent_is_revoked(monkey
 
 def test_manual_refresh_schedules_cached_insight_generation(monkeypatch):
     tracked = SimpleNamespace(id="tracked-one", media_id="media-one")
-    media = SimpleNamespace(id="media-one", instagram_media_id="provider-one", media_type="IMAGE")
+    media = SimpleNamespace(
+        id="media-one", account_id="account-one", instagram_media_id="provider-one", media_type="IMAGE"
+    )
     account = SimpleNamespace(id="account-one")
     refreshed = []
 
@@ -1001,7 +1011,9 @@ def test_manual_refresh_schedules_cached_insight_generation(monkeypatch):
 
 def test_recent_manual_refresh_still_schedules_cached_insight_generation(monkeypatch):
     tracked = SimpleNamespace(id="tracked-one", media_id="media-one")
-    media = SimpleNamespace(id="media-one", instagram_media_id="provider-one", media_type="IMAGE")
+    media = SimpleNamespace(
+        id="media-one", account_id="account-one", instagram_media_id="provider-one", media_type="IMAGE"
+    )
     account = SimpleNamespace(id="account-one")
 
     monkeypatch.setattr(
@@ -1014,6 +1026,7 @@ def test_recent_manual_refresh_still_schedules_cached_insight_generation(monkeyp
         },
     )
     monkeypatch.setattr(instagram_api, "_active_account", lambda user_id: account)
+    monkeypatch.setattr(instagram_api, "usable_token", lambda value: "token")
     monkeypatch.setattr(instagram_api, "refresh_one_post", lambda *args, **kwargs: pytest.fail("must stay throttled"))
     monkeypatch.setattr(instagram_api, "tracked_detail", lambda tracked_id, user: {"id": tracked_id})
 

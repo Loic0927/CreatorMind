@@ -11,7 +11,6 @@ from uuid import uuid4
 
 from backend.services.insight_refresh import refresh_cached_insights
 from backend.services.instagram import (
-    INSTAGRAM_SCOPES,
     InstagramServiceError,
     decrypt_access_token,
     encrypt_access_token,
@@ -59,7 +58,7 @@ def _timestamp(value: Any) -> datetime:
 def usable_token(account) -> str:
     repository = get_instagram_repository()
     encrypted = repository.get_encrypted_token(account.id)
-    if not encrypted:
+    if account.status != "connected" or not encrypted:
         raise InstagramServiceError("instagram_token_invalid", "Instagram authorization is no longer valid.", 401)
     token = decrypt_access_token(encrypted)
     expires_at = _aware(account.token_expires_at)
@@ -73,17 +72,8 @@ def usable_token(account) -> str:
             LOGGER.exception("instagram_token_refresh_failed account_id=%s code=unexpected", account.id)
             raise
         token = payload["access_token"]
-        repository.upsert_connection(
-            account.model_copy(
-                update={
-                    "token_expires_at": token_expiry(payload),
-                    "status": "connected",
-                    "last_error": None,
-                }
-            ),
-            encrypted_token=encrypt_access_token(token),
-            scopes=list(account.scopes or INSTAGRAM_SCOPES),
-        )
+        if not repository.rotate_token(account.id, encrypted, encrypt_access_token(token), token_expiry(payload)):
+            raise InstagramServiceError("instagram_connection_changed", "Instagram authorization changed.", 409)
     return token
 
 
@@ -148,6 +138,8 @@ def refresh_one_post(
     if (
         refresh_comments
         and account
+        and account.id == media.account_id
+        and account.status == "connected"
         and instagram_comment_ingestion_enabled(user_id, account.instagram_user_id)
         and "instagram_business_manage_comments" in account.scopes
     ):
@@ -193,7 +185,7 @@ def run_account_sync(user_id: str, *, now: datetime | None = None) -> dict[str, 
         token = usable_token(account)
         content = get_content_repository()
         media_by_id = {item.id: item for item in content.media_for_account(account.id)}
-        tracked = content.tracked(user_id, active_only=True)
+        tracked = [item for item in content.tracked(user_id, active_only=True) if item.media_id in media_by_id]
         snapshot_by_media = {}
         for snapshot in content.snapshots(list({item.media_id for item in tracked})):
             previous = snapshot_by_media.get(snapshot.media_id)
@@ -201,10 +193,9 @@ def run_account_sync(user_id: str, *, now: datetime | None = None) -> dict[str, 
                 snapshot_by_media[snapshot.media_id] = snapshot
         refreshed = failed = 0
         for index, tracked_post in enumerate(tracked):
-            media_item = media_by_id.get(tracked_post.media_id)
-            if media_item is None:
-                failed += 1
-                continue
+            if not instagram_repository.get_encrypted_token(account.id):
+                return {"status": "not_connected", "refreshed": refreshed, "failed": failed}
+            media_item = media_by_id[tracked_post.media_id]
             try:
                 refresh_one_post(
                     user_id,
@@ -229,18 +220,18 @@ def run_account_sync(user_id: str, *, now: datetime | None = None) -> dict[str, 
         refresh_cached_insights(user_id)
 
         if failed:
-            instagram_repository.mark_session_sync(user_id, None, "partial_failure")
+            instagram_repository.mark_session_sync(account.id, None, "partial_failure")
             return {"status": "partial_failure", "refreshed": refreshed, "failed": failed}
-        instagram_repository.mark_session_sync(user_id, current, None)
+        instagram_repository.mark_session_sync(account.id, current, None)
         return {"status": "complete", "refreshed": refreshed, "failed": 0}
     except InstagramServiceError as exc:
         if exc.code in {"instagram_token_invalid", "connection_expired"}:
             instagram_repository.upsert_connection(
                 account.model_copy(update={"status": "reconnect_required", "last_error": exc.code})
             )
-            instagram_repository.mark_session_sync(user_id, None, "reconnect_required")
+            instagram_repository.mark_session_sync(account.id, None, "reconnect_required")
             return {"status": "reconnect_required", "refreshed": 0, "failed": 1}
-        instagram_repository.mark_session_sync(user_id, None, "update_failed")
+        instagram_repository.mark_session_sync(account.id, None, "update_failed")
         return {"status": "failed", "refreshed": 0, "failed": 1}
     finally:
         lock.release()

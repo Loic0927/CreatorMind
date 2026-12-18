@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from backend.services.instagram import decrypt_access_token, encrypt_access_token
@@ -12,7 +13,7 @@ from backend.storage.instagram_repository import (
     get_instagram_repository,
 )
 from backend.storage.models import InstagramAccount
-from backend.storage.sql_models import Base
+from backend.storage.sql_models import Base, UserRecord
 
 
 @pytest.fixture
@@ -23,6 +24,9 @@ def repository():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(engine)
+    now = datetime.now(UTC)
+    with Session(engine) as session, session.begin():
+        session.add(UserRecord(id="user-1", email="creator@example.test", created_at=now, updated_at=now))
     try:
         yield SQLAlchemyInstagramRepository.from_engine(engine)
     finally:
@@ -60,7 +64,7 @@ def _account(username: str = "creator") -> InstagramAccount:
     )
 
 
-def test_connection_create_update_read_delete(repository, monkeypatch):
+def test_connection_create_update_read_disconnect(repository, monkeypatch):
     encryption_key = Fernet.generate_key().decode()
     monkeypatch.setenv("POSTBRIDGE_TOKEN_ENCRYPTION_KEY", encryption_key)
     encrypted = encrypt_access_token("round-trip-token")
@@ -85,9 +89,10 @@ def test_connection_create_update_read_delete(repository, monkeypatch):
     assert repository.get_connection("user-1").username == "updated"
     assert repository.get_encrypted_token(read.id) == stored_encrypted
 
-    assert repository.delete_connection("user-1") is True
+    assert repository.disconnect("user-1") is True
     assert repository.get_connection("user-1") is None
-    assert repository.delete_connection("user-1") is False
+    assert repository.disconnect("user-1") is False
+    assert repository.get_encrypted_token(read.id) == ""
 
 
 def test_tracking_start_is_set_once_and_survives_reauthorization(repository, monkeypatch):

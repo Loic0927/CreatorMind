@@ -85,6 +85,7 @@ class TikTokConnection(BaseModel):
     user_id: str
     open_id: str
     union_id: str | None = None
+    username: str | None = None
     display_name: str
     avatar_url: str | None = None
     encrypted_access_token: str = ""

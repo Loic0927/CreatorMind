@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -21,17 +21,21 @@ class OAuthStateRecord(Base):
 class InstagramConnectionRecord(Base):
     __tablename__ = "instagram_connections"
     __table_args__ = (
-        UniqueConstraint("user_id", name="uq_instagram_connections_user_id"),
-        UniqueConstraint(
-            "instagram_user_id",
-            name="uq_instagram_connections_instagram_user_id",
+        UniqueConstraint("user_id", "instagram_user_id", name="uq_instagram_connections_user_provider"),
+        Index(
+            "uq_instagram_connections_current_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status <> 'disconnected'"),
+            sqlite_where=text("status <> 'disconnected'"),
         ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    instagram_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    instagram_user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     username: Mapped[str] = mapped_column(String(255), nullable=False)
+    profile_picture_url: Mapped[str | None] = mapped_column(Text)
     account_type: Mapped[str | None] = mapped_column(String(64))
     media_count: Mapped[int | None] = mapped_column(Integer)
     encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)
@@ -61,8 +65,14 @@ class TikTokOAuthStateRecord(Base):
 class TikTokConnectionRecord(Base):
     __tablename__ = "tiktok_connections"
     __table_args__ = (
-        UniqueConstraint("user_id", name="uq_tiktok_connections_user_id"),
-        UniqueConstraint("open_id", name="uq_tiktok_connections_open_id"),
+        UniqueConstraint("user_id", "open_id", name="uq_tiktok_connections_user_provider"),
+        Index(
+            "uq_tiktok_connections_current_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status <> 'disconnected'"),
+            sqlite_where=text("status <> 'disconnected'"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -71,6 +81,7 @@ class TikTokConnectionRecord(Base):
     )
     open_id: Mapped[str] = mapped_column(String(255), nullable=False)
     union_id: Mapped[str | None] = mapped_column(String(255))
+    username: Mapped[str | None] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(Text)
     encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)
@@ -85,11 +96,14 @@ class TikTokConnectionRecord(Base):
 
 class TikTokTrackedPostRecord(Base):
     __tablename__ = "tiktok_tracked_posts"
-    __table_args__ = (UniqueConstraint("user_id", "video_id", name="uq_tiktok_tracked_posts_user_video"),)
+    __table_args__ = (UniqueConstraint("connection_id", "video_id", name="uq_tiktok_tracked_posts_connection_video"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    connection_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("tiktok_connections.id", ondelete="CASCADE")
     )
     video_id: Mapped[str] = mapped_column(String(255), nullable=False)
     caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -184,12 +198,13 @@ class PredictionHistoryRecord(Base):
 
 class InstagramMediaRecord(Base):
     __tablename__ = "instagram_media"
+    __table_args__ = (UniqueConstraint("account_id", "instagram_media_id", name="uq_instagram_media_account_provider"),)
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     account_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("instagram_connections.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    instagram_media_id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    instagram_media_id: Mapped[str] = mapped_column(String(255), nullable=False)
     media_type: Mapped[str] = mapped_column(String(64), nullable=False)
     media_url: Mapped[str | None] = mapped_column(Text)
     thumbnail_url: Mapped[str | None] = mapped_column(Text)

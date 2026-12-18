@@ -2209,7 +2209,7 @@ def refresh_instagram_feedback(
     user_id: str, tracked_post_id: str | None = None, *, retry_template_fallback: bool = False
 ) -> None:
     account = get_instagram_repository().get_connection(user_id)
-    if not account:
+    if not account or account.status != "connected":
         return
     repository = get_content_repository()
     items, comments_by_tracking = load_tracked_items(

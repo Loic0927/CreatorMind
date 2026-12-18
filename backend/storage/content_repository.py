@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from functools import lru_cache
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import select
 
@@ -25,6 +25,10 @@ def _utc(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+def instagram_media_key(account_id: str, provider_id: str) -> str:
+    return f"instagram:{uuid5(NAMESPACE_URL, f'instagram:{account_id}:{provider_id}')}"
+
+
 class ContentRepository:
     def __init__(self) -> None:
         self._local_text_cache: dict[tuple[str, str], InsightTextCache] = {}
@@ -35,16 +39,23 @@ class ContentRepository:
 
     def upsert_media(self, items: list[InstagramMedia]) -> list[InstagramMedia]:
         factory = session_factory()
+        stored = []
         with factory.begin() as session:
             for item in items:
-                record = session.get(InstagramMediaRecord, item.id)
-                values = item.model_dump()
+                record = session.scalar(
+                    select(InstagramMediaRecord).where(
+                        InstagramMediaRecord.account_id == item.account_id,
+                        InstagramMediaRecord.instagram_media_id == item.instagram_media_id,
+                    )
+                )
                 if record is None:
-                    session.add(InstagramMediaRecord(**values))
+                    record = InstagramMediaRecord(**item.model_dump())
+                    session.add(record)
                 else:
-                    for key, value in values.items():
+                    for key, value in item.model_dump(exclude={"id", "account_id", "instagram_media_id"}).items():
                         setattr(record, key, value)
-        return items
+                stored.append(self._media(record))
+        return stored
 
     def media_for_account(self, account_id: str) -> list[InstagramMedia]:
         factory = session_factory()
@@ -89,12 +100,16 @@ class ContentRepository:
         with factory() as session:
             return [self._tracked(item) for item in session.scalars(statement).all()]
 
-    def stop_tracked(self, user_id: str, tracked_id: str) -> bool:
+    def stop_tracked(self, user_id: str, tracked_id: str, *, account_id: str) -> bool:
         factory = session_factory()
         with factory.begin() as session:
             record = session.scalar(
                 select(TrackedPostRecord).where(
-                    TrackedPostRecord.id == tracked_id, TrackedPostRecord.user_id == user_id
+                    TrackedPostRecord.id == tracked_id,
+                    TrackedPostRecord.user_id == user_id,
+                    TrackedPostRecord.media_id.in_(
+                        select(InstagramMediaRecord.id).where(InstagramMediaRecord.account_id == account_id)
+                    ),
                 )
             )
             if record is None:
@@ -102,10 +117,6 @@ class ContentRepository:
             record.is_active = False
             record.stopped_at = datetime.now(UTC)
             return True
-
-    def stop_all_tracked(self, user_id: str) -> None:
-        for item in self.tracked(user_id):
-            self.stop_tracked(user_id, item.id)
 
     def snapshots(self, media_ids: list[str] | None = None) -> list[InstagramInsightSnapshot]:
         statement = select(InstagramInsightSnapshotRecord)

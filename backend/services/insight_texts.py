@@ -545,6 +545,7 @@ def build_account_insight(
     platform: str,
     posts: list[dict],
     *,
+    connection_id: str | None = None,
     repository: Any = None,
     consented: bool | None = None,
     generate: bool = False,
@@ -561,7 +562,9 @@ def build_account_insight(
         return {**empty, "insight_status": "consent_required"} if _select_insight_posts(posts, platform, {}) else empty
     repository = get_content_repository() if repository is None else repository
     cache_key = f"account_insight:{platform}"
-    claim = (user_id, platform)
+    if connection_id is not None:
+        cache_key = f"{cache_key}:{connection_id}"
+    claim = (user_id, cache_key)
     if generate:
         with _INSIGHT_LOCK:
             if claim in _INSIGHT_RUNNING:
