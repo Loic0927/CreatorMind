@@ -96,8 +96,10 @@ const contextFields = [
 const maxHashtags = 10;
 const fieldClass =
   "w-full rounded-2xl border border-line bg-field p-4 outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60";
-const loginButtonClass =
-  "rounded-xl bg-primary px-5 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50";
+const platformButtonClass =
+  "inline-flex min-w-[6rem] items-center justify-center rounded-xl border px-5 py-3 text-sm font-black disabled:cursor-not-allowed disabled:opacity-50";
+const loginButtonClass = `${platformButtonClass} border-primary/30 text-primary-hover hover:bg-primary/5`;
+const logoutButtonClass = `${platformButtonClass} border-danger-line text-danger hover:bg-danger-bg`;
 
 export function SettingsTab({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -391,7 +393,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
               <button
                 aria-label="Log out of Instagram"
                 onClick={() => void instagramLogout()}
-                className="rounded-xl border border-danger-line px-5 py-3 text-sm font-black text-danger hover:bg-danger-bg"
+                className={logoutButtonClass}
               >
                 Log out
               </button>
@@ -420,11 +422,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
               </h2>
             </div>
             {tikTokConnection?.connected ? (
-              <button
-                aria-label="Log out of TikTok"
-                onClick={() => void tikTokLogout()}
-                className="rounded-xl border border-danger-line px-5 py-3 text-sm font-black text-danger hover:bg-danger-bg"
-              >
+              <button aria-label="Log out of TikTok" onClick={() => void tikTokLogout()} className={logoutButtonClass}>
                 Log out
               </button>
             ) : tikTokConnection ? (
