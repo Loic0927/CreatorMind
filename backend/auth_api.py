@@ -3,8 +3,10 @@ import os
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import delete, select
 
 from backend.auth import (
@@ -12,10 +14,12 @@ from backend.auth import (
     ai_processing_consent_at,
     create_login_code,
     get_account_context,
+    invalid_reviewer_credentials,
     normalize_email,
     require_user,
     revoke_session,
     set_ai_processing_consent,
+    sign_in_with_reviewer_password,
     update_account_context,
     verify_login_code,
 )
@@ -35,6 +39,7 @@ from backend.services.email_login import (
     send_login_code,
 )
 from backend.services.instagram_sync import request_account_sync
+from backend.services.reviewer_login import MAX_REVIEWER_PASSWORD_LENGTH
 from backend.storage.database import session_factory
 from backend.storage.oci_object_storage import oci_storage_enabled
 from backend.storage.sql_models import (
@@ -63,6 +68,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+class ReviewerPasswordRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # FastAPI's default validation response can echo submitted input.
+                raise invalid_reviewer_credentials() from None
+
+        return handle
+
+
+reviewer_router = APIRouter(route_class=ReviewerPasswordRoute)
+
+
 class EmailRequest(BaseModel):
     email: str
     intent: Literal["sign_in", "sign_up"] = "sign_in"
@@ -77,6 +99,11 @@ class VerifyCodeRequest(BaseModel):
     age_16_confirmed: bool = False
     privacy_policy_version: str | None = None
     terms_version: str | None = None
+
+
+class ReviewerPasswordRequest(BaseModel):
+    email: str
+    password: SecretStr = Field(min_length=1, max_length=MAX_REVIEWER_PASSWORD_LENGTH)
 
 
 PRIVACY_POLICY_VERSION = "2026-12-08"
@@ -102,6 +129,19 @@ def _consent_payload(user_id: str) -> dict:
     return {
         "ai_processing_consented": consented_at is not None,
         "ai_processing_consented_at": consented_at.isoformat() if consented_at else None,
+    }
+
+
+def _login_response(
+    user: UserRecord, token: str, expires_at: datetime, background_tasks: BackgroundTasks | None
+) -> dict:
+    if background_tasks is not None:
+        background_tasks.add_task(request_account_sync, user.id)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_at": expires_at.isoformat(),
+        "user": {"id": user.id, "email": user.email, **_consent_payload(user.id)},
     }
 
 
@@ -181,14 +221,23 @@ def verify_code(payload: VerifyCodeRequest, background_tasks: BackgroundTasks = 
     )
     if reviewer_login:
         logger.info("review_login_verified email=%s", email)
-    if background_tasks is not None:
-        background_tasks.add_task(request_account_sync, user.id)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "expires_at": expires_at.isoformat(),
-        "user": {"id": user.id, "email": user.email, **_consent_payload(user.id)},
-    }
+    return _login_response(user, token, expires_at, background_tasks)
+
+
+@reviewer_router.post(
+    "/reviewer-password",
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many attempts"},
+        "4XX": {"description": "Request rejected"},
+    },
+)
+def verify_reviewer_password(payload: ReviewerPasswordRequest, background_tasks: BackgroundTasks) -> dict:
+    user, token, expires_at = sign_in_with_reviewer_password(payload.email, payload.password.get_secret_value())
+    return _login_response(user, token, expires_at, background_tasks)
+
+
+router.include_router(reviewer_router)
 
 
 @router.get("/session")

@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text
 
 from backend import auth
@@ -16,10 +17,12 @@ from backend.auth_api import (
     delete_account,
     request_code,
     revoke_ai_processing_consent,
+    router,
     save_account_context,
     verify_code,
 )
 from backend.services.account_context import suggest_context_from_posts
+from backend.services.reviewer_login import generate_reviewer_password_hash
 from backend.storage import json_store, token_store
 from backend.storage.database import engine_for_url, session_factory_for_url
 from backend.storage.instagram_repository import delete_local_user_data
@@ -175,10 +178,6 @@ def test_ai_processing_withdrawal_closes_account(auth_database, monkeypatch):
 
 
 def test_cloud_cleanup_failure_returns_202_and_retries(auth_database, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from backend.auth_api import router
     from backend.services import account_media_cleanup
     from backend.storage.sql_models import AccountMediaCleanupJobRecord
 
@@ -387,6 +386,114 @@ def test_reviewer_login_rejects_a_wrong_code_and_keeps_existing_rate_limits(auth
     with pytest.raises(HTTPException) as capped:
         request_signup_code("reviewer@example.test")
     assert capped.value.status_code == 429
+
+
+@pytest.fixture
+def reviewer_password_client(auth_database, monkeypatch):
+    password = " test reviewer password "
+    monkeypatch.setenv("REVIEWER_LOGIN_EMAIL", " Reviewer@Example.Test ")
+    monkeypatch.setenv("REVIEWER_LOGIN_PASSWORD_HASH", generate_reviewer_password_hash(password))
+    monkeypatch.setenv("POSTBRIDGE_LOGIN_CODE_COOLDOWN_SECONDS", "0")
+    monkeypatch.setattr("backend.auth_api.request_account_sync", lambda _user_id: None)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        yield client, password
+
+
+def test_reviewer_password_signs_in_to_the_existing_account(reviewer_password_client, auth_database, monkeypatch):
+    client, password = reviewer_password_client
+    email = "reviewer@example.test"
+    monkeypatch.setenv("POSTBRIDGE_REVIEW_LOGIN_EMAIL", email)
+    monkeypatch.setenv("POSTBRIDGE_REVIEW_LOGIN_CODE_HASH", hashlib.sha256(b"246810").hexdigest())
+    request_signup_code(email)
+    existing = verify_code(signup_request(email, "246810"))["user"]
+
+    response = client.post("/auth/reviewer-password", json={"email": " REVIEWER@example.test ", "password": password})
+    assert response.status_code == 200
+    assert response.json()["user"] == existing
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert client.get("/auth/session", headers=headers).json() == {"user": existing}
+
+    assert client.post("/auth/request-code", json={"email": email}).status_code == 200
+    code_login = client.post("/auth/verify-code", json={"email": email, "code": "246810"})
+    assert code_login.status_code == 200
+    assert code_login.json()["user"] == existing
+    with auth_database() as session:
+        assert session.scalar(select(func.count()).select_from(UserRecord)) == 1
+
+
+@pytest.mark.parametrize(
+    ("existing_email", "login_email", "correct_password"),
+    [
+        ("reviewer@example.test", "reviewer@example.test", False),
+        ("member@example.test", "member@example.test", True),
+        (None, "reviewer@example.test", True),
+        (None, "missing@example.test", True),
+    ],
+    ids=["wrong-password", "ordinary-account", "unregistered-reviewer", "unknown-email"],
+)
+def test_reviewer_password_uniformly_rejects_invalid_credentials(
+    reviewer_password_client, auth_database, existing_email, login_email, correct_password
+):
+    client, password = reviewer_password_client
+    if existing_email:
+        code = request_signup_code(existing_email)["development_code"]
+        verify_code(signup_request(existing_email, code))
+
+    response = client.post(
+        "/auth/reviewer-password",
+        json={"email": login_email, "password": password if correct_password else "wrong password"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "detail": {"code": "invalid_credentials", "message": "The email or password is incorrect."}
+    }
+    with auth_database() as session:
+        assert session.scalar(select(func.count()).select_from(UserRecord)) == int(existing_email is not None)
+        assert session.scalar(select(func.count()).select_from(AuthSessionRecord)) == int(existing_email is not None)
+
+
+@pytest.mark.parametrize("variable", ["REVIEWER_LOGIN_EMAIL", "REVIEWER_LOGIN_PASSWORD_HASH"])
+def test_reviewer_password_requires_both_settings(reviewer_password_client, monkeypatch, variable):
+    client, password = reviewer_password_client
+    email = "reviewer@example.test"
+    code = request_signup_code(email)["development_code"]
+    verify_code(signup_request(email, code))
+    monkeypatch.delenv(variable)
+
+    response = client.post("/auth/reviewer-password", json={"email": email, "password": password})
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "invalid_credentials"
+
+
+def test_reviewer_password_validation_does_not_echo_password(reviewer_password_client):
+    client, password = reviewer_password_client
+    response = client.post("/auth/reviewer-password", json={"password": password})
+    assert response.status_code == 401
+    assert password not in response.text
+    assert response.json()["detail"]["code"] == "invalid_credentials"
+
+
+def test_reviewer_password_rate_limit_keeps_code_sign_in_available(reviewer_password_client):
+    client, password = reviewer_password_client
+    email = "reviewer@example.test"
+    code = request_signup_code(email)["development_code"]
+    existing = verify_code(signup_request(email, code))["user"]
+
+    for _ in range(5):
+        rejected = client.post("/auth/reviewer-password", json={"email": email.upper(), "password": "wrong password"})
+        assert rejected.status_code == 401
+
+    limited = client.post("/auth/reviewer-password", json={"email": email, "password": password})
+    assert limited.status_code == 429
+    assert limited.json()["detail"]["code"] == "rate_limited"
+
+    requested = client.post("/auth/request-code", json={"email": email})
+    code_login = client.post("/auth/verify-code", json={"email": email, "code": requested.json()["development_code"]})
+    assert code_login.status_code == 200
+    assert code_login.json()["user"] == existing
 
 
 def test_delete_account_removes_all_sql_records_with_foreign_keys_enabled(auth_database, monkeypatch):

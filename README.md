@@ -91,7 +91,7 @@ All routes except sign-in and health checks require `Authorization: Bearer <sess
 
 | Area | Routes |
 | --- | --- |
-| Auth | `POST /auth/request-code`, `POST /auth/verify-code`, `GET /auth/session`, `POST /auth/logout`, `DELETE /auth/account`, `GET/POST/DELETE /auth/ai-processing-consent` |
+| Auth | `POST /auth/request-code`, `POST /auth/verify-code`, `POST /auth/reviewer-password`, `GET /auth/session`, `POST /auth/logout`, `DELETE /auth/account`, `GET/POST/DELETE /auth/ai-processing-consent` |
 | Account context | `GET/PATCH /auth/account-context`, `GET /auth/account-context/suggest`, `POST /auth/account-context/preview` |
 | Instagram | `/api/instagram/connection`, `/api/instagram/connect/start`, `/api/instagram/connect/callback`, `/api/instagram/account`, `/api/instagram/media` |
 | TikTok | `/api/tiktok/connection`, `/api/tiktok/connect/start`, `/api/tiktok/connect/callback`, `/api/tiktok/creator-info`, `/api/tiktok/publishing/status` |
@@ -105,11 +105,42 @@ They validate Meta's signed request before acting; never send a signed request t
 
 ## App Review sign-in
 
-For an App Store or Meta reviewer, set both `POSTBRIDGE_REVIEW_LOGIN_EMAIL` and
+### Web password sign-in
+
+With the backend dependencies installed, run this command from the repository root in an
+interactive local terminal:
+
+```bash
+python -m backend.services.reviewer_login
+```
+
+Type the reviewer password at the hidden prompt and press Enter. The command prints only the
+salted scrypt hash to standard output. Enter the password directly at the terminal prompt or
+the sign-in form. Keep plaintext out of chat, shell command arguments, and environment files.
+
+Set `REVIEWER_LOGIN_EMAIL` to the email of an existing reviewer account and copy the full
+`scrypt:…` output into `REVIEWER_LOGIN_PASSWORD_HASH` in the backend runtime. For local testing,
+use the Git-ignored `backend/.env`. Both variables are required to enable password sign-in,
+which uses the existing account and its data.
+
+1. Use a local or test database. Ensure the reviewer email already has an account there.
+   If needed, create it through the normal **Create account** and verification-code flow.
+2. Start or restart the API and start the web app as described in [Local development](#local-development).
+   Open `http://localhost:3000/dashboard` while signed out, click **Reviewer sign-in**, and use
+   the reviewer email and password. Confirm that the dashboard opens under the existing account.
+3. Sign out and try a wrong password for the reviewer and the correct reviewer password for a
+   different account. Both should show **The email or password is incorrect.** On the password
+   form, click **Use an email code** to verify code sign-in for both accounts.
+4. To verify the password rate limit, use a fresh 15-minute window and submit five attempts for the
+   same email in the test environment. The next attempt returns HTTP `429`. Code sign-in remains available.
+
+### Review code sign-in
+
+For an App Store or Meta reviewer using a preconfigured code, set both `POSTBRIDGE_REVIEW_LOGIN_EMAIL` and
 `POSTBRIDGE_REVIEW_LOGIN_CODE_HASH` in the backend runtime. The code hash is a SHA-256 hash of
 the six-digit reviewer code. When (and only when) the incoming email matches that mailbox
 case-insensitively, the normal rate-limited sign-in flow accepts the configured code without
-mailing it. The code is never logged. Leave either variable empty to fully disable this path.
+mailing it. The code is never logged. Leave either code variable empty to disable the preconfigured code.
 Before handing the credentials to a reviewer, use the configured email and code once through
 **Create account** and accept the registration notices; subsequent review sessions use **Sign in**.
 
@@ -127,6 +158,7 @@ stored performance facts. Settings intentionally does not show a separate AI-pro
 
 - Sign-in codes: 60-second cooldown, 5 attempts per code, and at most `POSTBRIDGE_LOGIN_CODES_PER_DAY`
   (default 10) codes per email per 24 hours. Nginx also limits the sign-in routes per IP.
+- Reviewer passwords: 5 attempts per email per 15 minutes, with a separate per-IP limit in Nginx.
 - Caption generation: `POSTBRIDGE_CAPTION_LIMIT_PER_HOUR` (default 30) per user per API worker.
 - Gemini features require explicit per-user AI-processing consent; caption generation returns
   `consent_required` until the user grants it.

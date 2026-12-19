@@ -14,6 +14,13 @@ map $uri $postbridge_auth_limit_key {
     default "";
 }
 limit_req_zone $postbridge_auth_limit_key zone=postbridge_auth:10m rate=10r/m;
+
+map $uri $postbridge_reviewer_limit_key {
+    /auth/reviewer-password $binary_remote_addr;
+    default "";
+}
+limit_req_zone $postbridge_reviewer_limit_key zone=postbridge_reviewer:10m rate=10r/m;
+
 limit_req_status 429;
 
 server {
@@ -102,6 +109,7 @@ server {
     location = /nginx-health { access_log off; return 200 "ok\n"; }
     location / {
         limit_req zone=postbridge_auth burst=5 nodelay;
+        limit_req zone=postbridge_reviewer burst=5 nodelay;
         proxy_pass http://postbridge_api;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

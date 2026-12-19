@@ -1716,6 +1716,28 @@
         "title": "PublishRequest",
         "type": "object"
       },
+      "ReviewerPasswordRequest": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "ReviewerPasswordRequest",
+        "type": "object"
+      },
       "TikTokAnalysis": {
         "properties": {
           "age_days": {
@@ -3851,6 +3873,48 @@
           }
         },
         "summary": "Request Code",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/reviewer-password": {
+      "post": {
+        "operationId": "verify_reviewer_password_auth_reviewer_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Reviewer Password Auth Reviewer Password Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          },
+          "429": {
+            "description": "Too many attempts"
+          },
+          "4XX": {
+            "description": "Request rejected"
+          }
+        },
+        "summary": "Verify Reviewer Password",
         "tags": [
           "auth"
         ]

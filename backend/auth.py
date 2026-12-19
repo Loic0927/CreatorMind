@@ -9,9 +9,11 @@ from uuid import uuid4
 
 from fastapi import Header, HTTPException
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
 
 from backend.config import is_production
-from backend.rate_limit import enforce_rate_limit_in_session
+from backend.rate_limit import enforce_rate_limit, enforce_rate_limit_in_session
+from backend.services.reviewer_login import reviewer_password_matches
 from backend.storage.database import session_factory
 from backend.storage.sql_models import AuthSessionRecord, LoginCodeRecord, UserRecord
 
@@ -53,6 +55,43 @@ def _token_hash(token: str) -> str:
 
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=value.tzinfo or UTC)
+
+
+def _create_auth_session(session: Session, user: UserRecord, now: datetime) -> tuple[UserRecord, str, datetime]:
+    token = secrets.token_urlsafe(48)
+    expires_at = now + timedelta(days=30)
+    session.add(
+        AuthSessionRecord(
+            token_hash=_token_hash(token), user_id=user.id, expires_at=expires_at, created_at=now, revoked_at=None
+        )
+    )
+    return user, token, expires_at
+
+
+def invalid_reviewer_credentials() -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail={"code": "invalid_credentials", "message": "The email or password is incorrect."},
+    )
+
+
+def sign_in_with_reviewer_password(email: str, password: str) -> tuple[UserRecord, str, datetime]:
+    try:
+        email = normalize_email(email)
+        rate_limit_key = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    except (HTTPException, UnicodeEncodeError):
+        raise invalid_reviewer_credentials() from None
+
+    # Commit the attempt before checking credentials so failed sign-ins still count.
+    enforce_rate_limit(f"reviewer-password:{rate_limit_key}", 5, 15 * 60)
+    if not reviewer_password_matches(email, password):
+        raise invalid_reviewer_credentials()
+
+    with session_factory().begin() as session:
+        user = session.scalar(select(UserRecord).where(UserRecord.email == email).with_for_update())
+        if user is None:
+            raise invalid_reviewer_credentials()
+        return _create_auth_session(session, user, datetime.now(UTC))
 
 
 def create_login_code(email: str) -> str:
@@ -169,15 +208,9 @@ def verify_login_code(
             )
             session.add(user)
             session.flush()
-        token = secrets.token_urlsafe(48)
-        expires_at = now + timedelta(days=30)
-        session.add(
-            AuthSessionRecord(
-                token_hash=_token_hash(token), user_id=user.id, expires_at=expires_at, created_at=now, revoked_at=None
-            )
-        )
+        result = _create_auth_session(session, user, now)
         session.commit()
-        return user, token, expires_at
+        return result
 
 
 def authenticate_token(token: str) -> AuthenticatedUser:

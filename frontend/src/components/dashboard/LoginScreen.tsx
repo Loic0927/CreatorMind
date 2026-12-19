@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { AuthIntent, Session, requestCode, verifyCode } from "@/lib/postbridge";
+import { AuthIntent, Session, requestCode, verifyCode, verifyReviewerPassword } from "@/lib/postbridge";
 import { errorMessage } from "@/lib/format";
 import { ErrorBanner } from "@/components/dashboard/ui";
 
@@ -18,6 +18,7 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [reviewerSignIn, setReviewerSignIn] = useState(false);
 
   const changeIntent = (next: AuthIntent) => {
     setIntent(next);
@@ -27,8 +28,8 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
     setRegistrationOpen(false);
   };
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (sent && intent === "sign_up") {
       setRegistrationOpen(true);
       return;
@@ -36,13 +37,16 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
     setBusy(true);
     setError("");
     try {
-      if (sent) {
+      if (reviewerSignIn) {
+        const password = String(new FormData(event.currentTarget).get("password") ?? "");
+        onLogin(await verifyReviewerPassword(email.trim(), password));
+      } else if (sent) {
         onLogin(await verifyCode(email.trim(), code.trim(), { intent: "sign_in" }));
-        return;
+      } else {
+        const result = await requestCode(email.trim(), intent);
+        setSent(true);
+        if (result.development_code) setCode(result.development_code);
       }
-      const result = await requestCode(email.trim(), intent);
-      setSent(true);
-      if (result.development_code) setCode(result.development_code);
     } catch (reason) {
       setError(errorMessage(reason, intent === "sign_up" ? "Could not create your account." : "Sign in failed."));
     } finally {
@@ -70,7 +74,10 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
     }
   };
 
-  const title = intent === "sign_up" ? "Create account" : "Sign in";
+  const title = reviewerSignIn ? "Reviewer sign-in" : intent === "sign_up" ? "Create account" : "Sign in";
+  let submitLabel = "Email me a code";
+  if (reviewerSignIn) submitLabel = "Sign in";
+  if (sent) submitLabel = intent === "sign_up" ? "Review and create account" : "Verify and sign in";
 
   return (
     <main className="relative min-h-screen overflow-y-auto bg-canvas-gradient px-5 py-8 sm:px-8 sm:py-12">
@@ -93,11 +100,13 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
           />
           <h1 className="mt-1 text-center text-4xl font-black tracking-tight text-ink sm:text-5xl">{title}</h1>
 
-          <div className="my-7 flex items-center gap-4 text-sm font-bold text-muted">
-            <span className="h-px flex-1 bg-line" />
-            secure email verification
-            <span className="h-px flex-1 bg-line" />
-          </div>
+          {!reviewerSignIn ? (
+            <div className="my-7 flex items-center gap-4 text-sm font-bold text-muted">
+              <span className="h-px flex-1 bg-line" />
+              secure email verification
+              <span className="h-px flex-1 bg-line" />
+            </div>
+          ) : null}
 
           <ErrorBanner message={error} />
           <form className="mt-5 space-y-5" onSubmit={(event) => void submit(event)}>
@@ -106,14 +115,28 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
               <input
                 className={inputClass}
                 type="email"
+                name="email"
                 value={email}
                 disabled={sent || busy}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="name@company.com"
-                autoComplete="email"
+                autoComplete={reviewerSignIn ? "username" : "email"}
                 required
               />
             </label>
+            {reviewerSignIn ? (
+              <label className="block text-sm font-bold text-ink">
+                Password
+                <input
+                  className={inputClass}
+                  type="password"
+                  name="password"
+                  autoComplete="current-password"
+                  disabled={busy}
+                  required
+                />
+              </label>
+            ) : null}
             {sent ? (
               <label className="block text-sm font-bold text-ink">
                 Verification code
@@ -135,13 +158,7 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
               disabled={busy || !email.trim() || (sent && code.length !== 6)}
               className="min-h-14 w-full rounded-2xl bg-gradient-to-r from-[#4f8cff] to-[#7553ff] px-5 py-4 text-base font-black text-white shadow-[0_12px_30px_rgba(86,105,255,0.25)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy
-                ? "Please wait…"
-                : sent
-                  ? intent === "sign_up"
-                    ? "Review and create account"
-                    : "Verify and sign in"
-                  : "Email me a code"}
+              {busy ? "Please wait…" : submitLabel}
             </button>
           </form>
 
@@ -160,16 +177,33 @@ export function LoginScreen({ onLogin }: { onLogin: (value: Session) => void }) 
             </button>
           ) : null}
 
-          <p className="mt-8 text-center text-sm text-muted">
-            {intent === "sign_up" ? "Already have an account?" : "Don’t have an account?"}{" "}
-            <button
-              type="button"
-              onClick={() => changeIntent(intent === "sign_up" ? "sign_in" : "sign_up")}
-              className="font-bold text-primary hover:text-primary-hover"
-            >
-              {intent === "sign_up" ? "Sign in" : "Create account"}
-            </button>
-          </p>
+          <div className="mt-8 space-y-4 text-center text-sm text-muted">
+            {!reviewerSignIn ? (
+              <p>
+                {intent === "sign_up" ? "Already have an account?" : "Don’t have an account?"}{" "}
+                <button
+                  type="button"
+                  onClick={() => changeIntent(intent === "sign_up" ? "sign_in" : "sign_up")}
+                  className="font-bold text-primary hover:text-primary-hover"
+                >
+                  {intent === "sign_up" ? "Sign in" : "Create account"}
+                </button>
+              </p>
+            ) : null}
+            {intent === "sign_in" && !sent ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setReviewerSignIn(!reviewerSignIn);
+                  setError("");
+                }}
+                className="font-bold text-primary hover:text-primary-hover disabled:opacity-50"
+              >
+                {reviewerSignIn ? "Use an email code" : "Reviewer sign-in"}
+              </button>
+            ) : null}
+          </div>
         </section>
       </div>
 

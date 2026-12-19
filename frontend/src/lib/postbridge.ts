@@ -133,6 +133,13 @@ export async function requestCode(email: string, intent: AuthIntent = "sign_in")
     }),
   );
 }
+
+type AuthSessionResponse = { access_token: string; expires_at: string; user: Session["user"] };
+
+function toSession(result: AuthSessionResponse): Session {
+  return { accessToken: result.access_token, expiresAt: result.expires_at, user: result.user };
+}
+
 export type VerifyCodeOptions = {
   intent?: AuthIntent;
   privacyTermsAccepted?: boolean;
@@ -141,7 +148,7 @@ export type VerifyCodeOptions = {
 };
 
 export async function verifyCode(email: string, code: string, options: VerifyCodeOptions = {}): Promise<Session> {
-  const result = await responseJson<{ access_token: string; expires_at: string; user: Session["user"] }>(
+  const result = await responseJson<AuthSessionResponse>(
     await fetch(`${API_BASE_URL}/auth/verify-code`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -159,8 +166,21 @@ export async function verifyCode(email: string, code: string, options: VerifyCod
       }),
     }),
   );
-  return { accessToken: result.access_token, expiresAt: result.expires_at, user: result.user };
+  return toSession(result);
 }
+
+export async function verifyReviewerPassword(email: string, password: string): Promise<Session> {
+  const response = await fetch(`${API_BASE_URL}/auth/reviewer-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (response.status === 429) {
+    throw new ApiError("rate_limited", "Too many requests. Please try again later.", 429);
+  }
+  return toSession(await responseJson<AuthSessionResponse>(response));
+}
+
 export async function authRequest<T>(session: Session, path: string, init?: RequestInit): Promise<T> {
   return responseJson<T>(
     await fetch(`${API_BASE_URL}${path}`, {

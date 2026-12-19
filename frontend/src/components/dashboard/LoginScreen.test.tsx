@@ -2,11 +2,12 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginScreen } from "./LoginScreen";
-import { requestCode, verifyCode } from "@/lib/postbridge";
+import { requestCode, verifyCode, verifyReviewerPassword } from "@/lib/postbridge";
 
 vi.mock("@/lib/postbridge", () => ({
   requestCode: vi.fn(),
   verifyCode: vi.fn(),
+  verifyReviewerPassword: vi.fn(),
 }));
 
 afterEach(() => {
@@ -76,6 +77,32 @@ describe("LoginScreen", () => {
 
     expect(requestCode).toHaveBeenCalledWith("member@example.com", "sign_in");
     expect(verifyCode).toHaveBeenCalledWith("member@example.com", "654321", { intent: "sign_in" });
+  });
+
+  it("signs in through the reviewer entry without requesting an email code", async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn();
+    const session = {
+      accessToken: "token",
+      expiresAt: "2099-01-01T00:00:00Z",
+      user: { id: "reviewer-id", email: "reviewer@example.com" },
+    };
+    vi.mocked(verifyReviewerPassword).mockResolvedValue(session);
+
+    render(<LoginScreen onLogin={onLogin} />);
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reviewer sign-in" }));
+    await user.type(screen.getByLabelText("Email"), session.user.email);
+    await user.type(screen.getByLabelText("Password"), " password with spaces ");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(verifyReviewerPassword).toHaveBeenCalledWith(session.user.email, " password with spaces ");
+    expect(onLogin).toHaveBeenCalledWith(session);
+    expect(requestCode).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Use an email code" }));
+    expect(screen.getByRole("button", { name: "Email me a code" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
   });
 
   it("reports an unknown account before showing the verification-code step", async () => {
