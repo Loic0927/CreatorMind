@@ -78,6 +78,30 @@ def test_instagram_adapter_validates_publishes_and_normalizes_result():
     assert adapter.status("user-1", result.provider_post_id) == "published"
 
 
+def test_instagram_adapter_surfaces_storage_failures_without_logging_the_exception_message(caplog):
+    def upload_failed(*args):
+        raise RuntimeError("private storage credential")
+
+    def unexpected_provider_call(*args):
+        raise AssertionError("Instagram should not be called after the storage failure")
+
+    adapter = InstagramPublishingAdapter(
+        account_loader=lambda _: SimpleNamespace(instagram_user_id="ig-user"),
+        token_loader=unexpected_provider_call,
+        repository_loader=unexpected_provider_call,
+        uploader=upload_failed,
+        provider_publisher=unexpected_provider_call,
+    )
+
+    result = adapter.publish("user-1", _request())
+
+    assert result.status == "failed"
+    assert result.code == "media_storage_unavailable"
+    assert result.message == "Post Bridge couldn’t prepare your media for Instagram."
+    assert "stage=media_storage exception=RuntimeError" in caplog.text
+    assert "private storage credential" not in caplog.text
+
+
 def test_instagram_adapter_converts_stored_png_to_jpeg_before_publishing():
     repository = FakeContentRepository()
     account = SimpleNamespace(id="account-1", instagram_user_id="ig-user", status="connected")

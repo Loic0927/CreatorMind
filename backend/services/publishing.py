@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import logging
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from backend.storage.oci_object_storage import (
 
 SUPPORTED_INSTAGRAM_SOURCE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 SUPPORTED_INSTAGRAM_VIDEO_TYPES = {"video/mp4", "video/quicktime"}
+LOGGER = logging.getLogger(__name__)
 
 
 def convert_to_instagram_jpeg(body: bytes, mime_type: str) -> bytes:
@@ -220,9 +222,11 @@ class InstagramPublishingAdapter(PublishingAdapter):
         invalid = self.validate(request)
         if invalid:
             return invalid
+        stage = "account_lookup"
         try:
             account = self._account_loader(user_id)
             is_video = request.mime_type in SUPPORTED_INSTAGRAM_VIDEO_TYPES
+            stage = "media_storage"
             if is_video:
                 if request.object_name:
                     media_url = self._temporary_url_factory(request.object_name, lifetime_minutes=60)
@@ -239,12 +243,16 @@ class InstagramPublishingAdapter(PublishingAdapter):
                     if request.object_name
                     else base64.b64decode(request.encoded_media or "", validate=True)
                 )
+                stage = "image_conversion"
                 image_bytes = convert_to_instagram_jpeg(source_bytes, request.mime_type)
                 object_name = f"publication-assets/{user_id}/{uuid4()}.jpg"
+                stage = "media_storage"
                 media_url = self._uploader(image_bytes, object_name, "image/jpeg")
+            stage = "publish"
             full_caption = "\n\n".join(value.strip() for value in (request.caption, request.hashtags) if value.strip())
             publisher = self._video_publisher if is_video else self._provider_publisher
             item = publisher(self._token_loader(account), account.instagram_user_id, media_url, full_caption)
+            stage = "save_publication"
             now = datetime.now(UTC)
             media_item = InstagramMedia(
                 id=instagram_media_key(account.id, str(item["id"])),
@@ -268,19 +276,37 @@ class InstagramPublishingAdapter(PublishingAdapter):
                 permalink=media_item.permalink,
             )
         except Exception as exc:
-            return self.normalize_error(exc)
+            status = getattr(exc, "status", None)
+            LOGGER.warning(
+                "instagram_publication_failed stage=%s exception=%s http_status=%s",
+                stage,
+                type(exc).__name__,
+                status if type(status) is int else None,
+            )
+            if stage == "image_conversion" and isinstance(exc, ValueError):
+                return PublicationResult(
+                    self.platform, "failed", "Choose a valid JPG, PNG or WebP image.", code="invalid_media"
+                )
+            if stage == "save_publication":
+                return PublicationResult(
+                    self.platform,
+                    "failed",
+                    "Instagram may have published your post. Check your Instagram profile before trying again.",
+                    code="instagram_publish_unconfirmed",
+                )
+            return self.normalize_error(exc, stage=stage)
 
     def status(self, user_id: str, provider_post_id: str) -> str:
         # The initial image adapter is synchronous: a provider ID is returned only
         # after media_publish succeeds. Video/container polling can extend this.
         return "published" if provider_post_id else "unknown"
 
-    def normalize_error(self, exc: Exception) -> PublicationResult:
-        if isinstance(exc, OCIStorageConfigurationError):
+    def normalize_error(self, exc: Exception, *, stage: str | None = None) -> PublicationResult:
+        if stage == "media_storage" or isinstance(exc, OCIStorageConfigurationError):
             return PublicationResult(
                 self.platform,
                 "failed",
-                "Private media storage is not configured for publishing.",
+                "Post Bridge couldn’t prepare your media for Instagram.",
                 code="media_storage_unavailable",
             )
         if isinstance(exc, InstagramServiceError):

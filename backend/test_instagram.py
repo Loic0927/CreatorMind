@@ -1,5 +1,8 @@
+import json
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
@@ -153,6 +156,29 @@ def test_publish_instagram_reel_waits_for_processing_then_publishes(monkeypatch)
     assert create_form["media_type"] == "REELS"
     assert create_form["video_url"] == "https://objects.test/video.mp4"
     assert sum(url.endswith("/container-1") for _, url, _ in calls) == 2
+
+
+def test_publish_graph_error_logs_metadata_without_provider_payload(monkeypatch, caplog):
+    def reject(request, timeout):
+        payload = {
+            "error": {
+                "code": 190,
+                "error_subcode": 463,
+                "fbtrace_id": "AExampleTraceId",
+                "message": "Expired secret-token",
+                "error_user_msg": "Details for secret-url",
+            }
+        }
+        raise HTTPError(request.full_url, 400, "Bad Request", {}, BytesIO(json.dumps(payload).encode()))
+
+    monkeypatch.setattr(instagram, "urlopen", reject)
+    with pytest.raises(InstagramServiceError, match="Reconnect Instagram before publishing again") as failure:
+        instagram.publish_instagram_image("secret-token", "ig-user", "https://storage.test/secret-url", "Caption")
+
+    assert failure.value.code == "instagram_token_invalid"
+    assert "stage=container_create http_status=400 error_code=190 error_subcode=463 fbtrace_id=AExampleTraceId" in caplog.text
+    assert "secret-token" not in caplog.text
+    assert "secret-url" not in caplog.text
 
 
 def _account(encrypted_token: str = "encrypted") -> InstagramAccount:

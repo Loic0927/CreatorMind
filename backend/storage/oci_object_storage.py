@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 
 class OCIStorageConfigurationError(RuntimeError):
@@ -119,4 +120,5 @@ def create_temporary_read_url(object_name: str, *, lifetime_minutes: int = 60) -
         time_expires=now + timedelta(minutes=lifetime_minutes),
     )
     response = client.create_preauthenticated_request(**target, create_preauthenticated_request_details=details)
-    return f"{str(client.base_client.endpoint).rstrip('/')}{response.data.access_uri}"
+    # The SDK may retain an unexpanded template on base_client.endpoint.
+    return urljoin(response.request.url, response.data.access_uri)

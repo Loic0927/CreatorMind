@@ -2,7 +2,9 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
+import re
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
@@ -17,6 +19,8 @@ from backend.storage.instagram_repository import (
     InstagramRepositoryError,
     get_instagram_repository,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 INSTAGRAM_AUTH_URL = "https://www.instagram.com/oauth/authorize"
 INSTAGRAM_TOKEN_URL = "https://api.instagram.com/oauth/access_token"
@@ -221,12 +225,53 @@ def build_authorization_url(state: str, user_id: str | None = None) -> str:
     )
 
 
+PUBLISH_FAILURE_MESSAGES = {
+    "container_create": "Instagram couldn’t prepare your media. Check the file format and size, then try again.",
+    "container_poll": "Instagram couldn’t process the video. Try uploading the video again.",
+    "media_publish": "Instagram couldn’t confirm publication. Check your Instagram profile before trying again.",
+    "media_details": "Instagram may have published your post. Check your Instagram profile before trying again.",
+}
+
+
+def _graph_error_number(value: object) -> int | None:
+    if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value)):
+        return int(value)
+    return None
+
+
+def _publish_http_error(
+    stage: str, status: int, error_code: int | None, retry_after: int | None
+) -> InstagramServiceError:
+    if stage == "media_details":
+        return InstagramServiceError("instagram_publish_unconfirmed", PUBLISH_FAILURE_MESSAGES[stage])
+    if error_code == 190:
+        return InstagramServiceError("instagram_token_invalid", "Reconnect Instagram before publishing again.", 401)
+    if error_code in {10, 200}:
+        return InstagramServiceError(
+            "instagram_permission_required", "Reconnect Instagram and grant permission to publish content.", 403
+        )
+    if status == 429 or error_code in {4, 17, 32, 613}:
+        return InstagramServiceError(
+            "instagram_rate_limited", "Instagram is limiting publishing requests. Try again later.", 429, retry_after
+        )
+    return InstagramServiceError("instagram_publish_failed", PUBLISH_FAILURE_MESSAGES[stage])
+
+
+def _require_publish_id(payload: dict[str, Any], stage: str) -> str:
+    value = payload.get("id")
+    if isinstance(value, str) and value:
+        return value
+    LOGGER.warning("instagram_graph_publish_failed stage=%s reason=missing_id", stage)
+    raise InstagramServiceError("instagram_publish_failed", PUBLISH_FAILURE_MESSAGES[stage])
+
+
 def _request_json(
     method: str,
     url: str,
     *,
     form: dict[str, str] | None = None,
     query: dict[str, str] | None = None,
+    publish_stage: str | None = None,
 ) -> dict[str, Any]:
     if query:
         url = f"{url}?{urlencode(query)}"
@@ -238,19 +283,32 @@ def _request_json(
         with urlopen(request, timeout=15) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
+        headers = exc.headers or {}
         retry_after = None
         try:
-            retry_after = int(exc.headers.get("Retry-After", ""))
+            retry_after = int(headers.get("Retry-After", ""))
         except (TypeError, ValueError):
             pass
+        provider_error = {}
         try:
             error_payload = json.loads(exc.read().decode("utf-8"))
-            provider_error = error_payload.get("error", {})
-            error_code = provider_error.get("code")
-            if isinstance(error_code, str) and error_code.isdigit():
-                error_code = int(error_code)
+            candidate = error_payload.get("error")
+            if isinstance(candidate, dict):
+                provider_error = candidate
         except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
-            error_code = None
+            pass
+        error_code = _graph_error_number(provider_error.get("code"))
+        if publish_stage:
+            trace_id = provider_error.get("fbtrace_id") or headers.get("x-fb-trace-id")
+            LOGGER.warning(
+                "instagram_graph_publish_failed stage=%s http_status=%s error_code=%s error_subcode=%s fbtrace_id=%s",
+                publish_stage,
+                exc.code,
+                error_code,
+                _graph_error_number(provider_error.get("error_subcode")),
+                trace_id if isinstance(trace_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,40}", trace_id) else None,
+            )
+            raise _publish_http_error(publish_stage, exc.code, error_code, retry_after) from None
         if error_code == 190:
             raise InstagramServiceError(
                 "instagram_token_invalid",
@@ -287,13 +345,19 @@ def _request_json(
             "Instagram could not complete the request.",
             502,
         ) from None
-    except (URLError, TimeoutError, json.JSONDecodeError, OSError):
+    except (URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        if publish_stage:
+            LOGGER.warning("instagram_graph_publish_failed stage=%s exception=%s", publish_stage, type(exc).__name__)
+            raise InstagramServiceError("instagram_upstream_error", PUBLISH_FAILURE_MESSAGES[publish_stage]) from None
         raise InstagramServiceError(
             "instagram_upstream_error",
             "Instagram could not complete the request.",
             502,
         ) from None
     if not isinstance(payload, dict):
+        if publish_stage:
+            LOGGER.warning("instagram_graph_publish_failed stage=%s reason=invalid_response", publish_stage)
+            raise InstagramServiceError("instagram_upstream_error", PUBLISH_FAILURE_MESSAGES[publish_stage])
         raise InstagramServiceError(
             "instagram_upstream_error",
             "Instagram returned an invalid response.",
@@ -450,18 +514,16 @@ def publish_instagram_image(
         "POST",
         f"{INSTAGRAM_GRAPH_URL}/{instagram_user_id}/media",
         form={"image_url": image_url, "caption": caption, "access_token": access_token},
+        publish_stage="container_create",
     )
-    container_id = container.get("id")
-    if not isinstance(container_id, str) or not container_id:
-        raise InstagramServiceError("instagram_publish_failed", "Instagram did not create a media container.", 502)
+    container_id = _require_publish_id(container, "container_create")
     published = _request_json(
         "POST",
         f"{INSTAGRAM_GRAPH_URL}/{instagram_user_id}/media_publish",
         form={"creation_id": container_id, "access_token": access_token},
+        publish_stage="media_publish",
     )
-    media_id = published.get("id")
-    if not isinstance(media_id, str) or not media_id:
-        raise InstagramServiceError("instagram_publish_failed", "Instagram did not publish the media container.", 502)
+    media_id = _require_publish_id(published, "media_publish")
     return _request_json(
         "GET",
         f"{INSTAGRAM_GRAPH_URL}/{media_id}",
@@ -469,6 +531,7 @@ def publish_instagram_image(
             "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,timestamp",
             "access_token": access_token,
         },
+        publish_stage="media_details",
     )
 
 
@@ -491,29 +554,27 @@ def publish_instagram_reel(
             "caption": caption,
             "access_token": access_token,
         },
+        publish_stage="container_create",
     )
-    container_id = container.get("id")
-    if not isinstance(container_id, str) or not container_id:
-        raise InstagramServiceError("instagram_publish_failed", "Instagram did not create a video container.", 502)
+    container_id = _require_publish_id(container, "container_create")
 
     for attempt in range(max(1, status_attempts)):
         status_payload = _request_json(
             "GET",
             f"{INSTAGRAM_GRAPH_URL}/{container_id}",
-            query={"fields": "status_code,status", "access_token": access_token},
+            query={"fields": "status_code", "access_token": access_token},
+            publish_stage="container_poll",
         )
         status_code = str(status_payload.get("status_code") or "").upper()
         if status_code == "FINISHED":
             break
         if status_code in {"ERROR", "EXPIRED"}:
-            provider_status = str(status_payload.get("status") or "").strip()
-            message = "Instagram could not process the video."
-            if provider_status:
-                message = f"{message} {provider_status}"
-            raise InstagramServiceError("instagram_video_processing_failed", message, 502)
+            LOGGER.warning("instagram_graph_publish_failed stage=container_poll container_status=%s", status_code)
+            raise InstagramServiceError("instagram_video_processing_failed", PUBLISH_FAILURE_MESSAGES["container_poll"])
         if attempt + 1 < max(1, status_attempts):
             time.sleep(max(0, status_interval_seconds))
     else:
+        LOGGER.warning("instagram_graph_publish_failed stage=container_poll reason=timeout")
         raise InstagramServiceError(
             "instagram_video_processing_timeout",
             "Instagram is still processing the video. Try publishing it again in a few minutes.",
@@ -524,10 +585,9 @@ def publish_instagram_reel(
         "POST",
         f"{INSTAGRAM_GRAPH_URL}/{instagram_user_id}/media_publish",
         form={"creation_id": container_id, "access_token": access_token},
+        publish_stage="media_publish",
     )
-    media_id = published.get("id")
-    if not isinstance(media_id, str) or not media_id:
-        raise InstagramServiceError("instagram_publish_failed", "Instagram did not publish the video container.", 502)
+    media_id = _require_publish_id(published, "media_publish")
     return _request_json(
         "GET",
         f"{INSTAGRAM_GRAPH_URL}/{media_id}",
@@ -535,6 +595,7 @@ def publish_instagram_reel(
             "fields": "id,caption,media_type,media_url,permalink,thumbnail_url,timestamp",
             "access_token": access_token,
         },
+        publish_stage="media_details",
     )
 
 

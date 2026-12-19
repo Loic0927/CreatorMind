@@ -7,7 +7,7 @@ from backend.storage import oci_object_storage
 
 class FakeClient:
     def __init__(self):
-        self.base_client = SimpleNamespace(endpoint="https://objectstorage.example")
+        self.base_client = SimpleNamespace(endpoint="https://objectstorage.ap-sydney-1.{dualStack?ds.oci.:}example")
         self.puts = []
         self.requests = []
 
@@ -17,7 +17,10 @@ class FakeClient:
 
     def create_preauthenticated_request(self, **kwargs):
         self.requests.append(kwargs)
-        return SimpleNamespace(data=SimpleNamespace(access_uri="/p/token/n/ns/b/bucket/o/image.jpg"))
+        return SimpleNamespace(
+            data=SimpleNamespace(access_uri="/p/token/n/ns/b/bucket/o/image.jpg"),
+            request=SimpleNamespace(url="https://objectstorage.example/n/ns/b/bucket/p"),
+        )
 
 
 def test_private_upload_and_temporary_object_url_are_separate(monkeypatch):
