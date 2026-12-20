@@ -49,9 +49,15 @@ const tikTokPublishedAt = (value: number | string | undefined) => {
   return value ? new Date(value).getTime() : 0;
 };
 
-export function HomeTab({ session, onConnect }: { session: Session; onConnect: () => Promise<void> }) {
+export function HomeTab({
+  session,
+  onConnect,
+}: {
+  session: Session;
+  onConnect: (platform: SelectionPlatform) => Promise<void>;
+}) {
   const [connection, setConnection] = useState<Connection | null>(null);
-  const [tikTokConnected, setTikTokConnected] = useState(false);
+  const [tikTokConnected, setTikTokConnected] = useState<boolean | null>(null);
   const [posts, setPosts] = useState<TrackedPost[]>([]);
   const [media, setMedia] = useState<InstagramMediaItem[]>([]);
   const [tikTokMedia, setTikTokMedia] = useState<TikTokMediaItem[]>([]);
@@ -98,11 +104,11 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
       const [nextConnection, tracked, nextTikTokConnection, trackedTikTok] = await Promise.all([
         getConnection(session),
         getTrackedPosts(session),
-        getTikTokConnection(session).catch(() => ({ connected: false })),
+        getTikTokConnection(session).catch(() => null),
         getTikTokTrackedPosts(session).catch(() => ({ items: [] })),
       ]);
       setConnection(nextConnection);
-      setTikTokConnected(nextTikTokConnection.connected);
+      setTikTokConnected(nextTikTokConnection?.connected ?? null);
       setPosts(tracked.items);
       setTikTokPosts(trackedTikTok.items);
     } catch (reason) {
@@ -124,6 +130,9 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
       setError(errorMessage(reason, fallback));
     }
   };
+
+  const connectPlatform = (platform: SelectionPlatform) =>
+    attempt(`Could not connect ${platform}.`, () => onConnect(platform));
 
   const openPostPicker = () => {
     if (!connection?.connected) {
@@ -210,7 +219,7 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
             connection.comment_ingestion?.enabled &&
             !connection.comment_ingestion.permission_granted ? (
               <button
-                onClick={() => void onConnect()}
+                onClick={() => void connectPlatform("Instagram")}
                 className="rounded-xl bg-selected px-3 py-2 text-xs font-bold text-selected-ink hover:bg-line-strong sm:px-4 sm:py-3 sm:text-sm"
               >
                 Reauthorize Instagram
@@ -349,28 +358,45 @@ export function HomeTab({ session, onConnect }: { session: Session; onConnect: (
               onRemove={removePost}
             />
           ) : (
-            <section aria-labelledby="instagram-posts">
-              <h2 id="instagram-posts" className="mb-3 text-lg font-black">
-                Instagram
-              </h2>
-              <a
-                href="/dashboard?tab=settings#instagram-connection"
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  event.preventDefault();
-                  void attempt("Could not connect Instagram.", onConnect);
-                }}
-                className="text-sm font-bold text-primary-hover underline underline-offset-2 hover:text-primary"
-              >
-                Connect Instagram
-              </a>
-            </section>
+            <ConnectPlatformSection platform="Instagram" onConnect={connectPlatform} />
           )}
           {tikTokConnected ? (
             <TikTokPostSection posts={tikTokPosts} deletingId={deletingId} onRemove={removeTikTokPost} />
+          ) : tikTokConnected === false ? (
+            <ConnectPlatformSection platform="TikTok" onConnect={connectPlatform} />
           ) : null}
         </div>
       )}
+    </section>
+  );
+}
+
+function ConnectPlatformSection({
+  platform,
+  onConnect,
+}: {
+  platform: SelectionPlatform;
+  onConnect: (platform: SelectionPlatform) => Promise<void>;
+}) {
+  const name = platform.toLowerCase();
+  const headingId = `${name}-posts`;
+
+  return (
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="mb-3 text-lg font-black">
+        {platform}
+      </h2>
+      <a
+        href={`/dashboard?tab=settings#${name}-connection`}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void onConnect(platform);
+        }}
+        className="text-sm font-bold text-primary-hover underline underline-offset-2 hover:text-primary"
+      >
+        Connect {platform}
+      </a>
     </section>
   );
 }
@@ -429,7 +455,7 @@ function TikTokPostSection({
                 aria-label="Remove tracked TikTok post"
                 disabled={Boolean(deletingId)}
                 onClick={() => void onRemove(post)}
-                className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-surface/95 text-lg font-bold leading-none text-primary-hover opacity-0 shadow-float transition-opacity focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-surface/95 text-lg/none font-bold text-primary-hover opacity-0 shadow-float transition-opacity focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
               >
                 ×
               </button>
@@ -503,7 +529,7 @@ function PlatformPostSection({
                   aria-label="Remove tracked post"
                   disabled={Boolean(deletingId)}
                   onClick={() => void onRemove(post)}
-                  className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-surface/95 text-lg font-bold leading-none text-primary-hover opacity-0 shadow-float transition-opacity focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                  className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-surface/95 text-lg/none font-bold text-primary-hover opacity-0 shadow-float transition-opacity focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
                 >
                   ×
                 </button>

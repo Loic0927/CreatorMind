@@ -140,22 +140,22 @@ describe("UnifiedSelect", () => {
 
   it("keeps placeholder and selected token contrast at WCAG AA", () => {
     const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
-    const token = (name: string) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))?.[1] ?? "";
-    expect(contrast(token("select-muted"), "#ffffff")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(token("select-selected-ink"), token("select-selected-bg"))).toBeGreaterThanOrEqual(4.5);
+    const color = (name: string) => {
+      const match = css.match(new RegExp(`--color-${name}:\\s*(\\d+\\s+\\d+\\s+\\d+)\\s*;`));
+      if (!match) throw new Error(`Missing palette color: ${name}`);
+      return match[1].split(/\s+/).map(Number);
+    };
+    expect(contrast(color("muted"), color("surface"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color("selected-ink"), color("selected"))).toBeGreaterThanOrEqual(4.5);
   });
 });
 
-function contrast(foreground: string, background: string) {
-  const luminance = (hex: string) => {
-    const channels =
-      hex
-        .slice(1)
-        .match(/../g)
-        ?.map((value) => parseInt(value, 16) / 255) ?? [];
-    const [r = 0, g = 0, b = 0] = channels.map((value) =>
-      value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4,
-    );
+function contrast(foreground: number[], background: number[]) {
+  const luminance = (channels: number[]) => {
+    const [r, g, b] = channels.map((channel) => {
+      const value = channel / 255;
+      return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
   const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);

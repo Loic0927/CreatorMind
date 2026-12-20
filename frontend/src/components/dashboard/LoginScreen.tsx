@@ -254,7 +254,7 @@ function RegistrationConsentDialog({
         <h2 id="registration-consent-title" className="mt-2 text-2xl font-black text-ink sm:text-3xl">
           Privacy, Terms & AI processing
         </h2>
-        <p className="mt-3 text-sm leading-6 text-ink-soft">
+        <p className="mt-3 text-sm/6 text-ink-soft">
           Please review these notices on this page. Your account is not created until you confirm all three statements
           below.
         </p>
@@ -262,7 +262,7 @@ function RegistrationConsentDialog({
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <article className="rounded-2xl bg-subtle p-4">
             <h3 className="font-black text-ink">Privacy</h3>
-            <p className="mt-2 text-sm leading-6 text-ink-soft">
+            <p className="mt-2 text-sm/6 text-ink-soft">
               PostBridge stores your account details and the Instagram data you choose to connect so it can provide
               publishing, tracking, and analysis features. You can request account deletion from Settings.
             </p>
@@ -276,7 +276,7 @@ function RegistrationConsentDialog({
           </article>
           <article className="rounded-2xl bg-subtle p-4">
             <h3 className="font-black text-ink">Terms</h3>
-            <p className="mt-2 text-sm leading-6 text-ink-soft">
+            <p className="mt-2 text-sm/6 text-ink-soft">
               Use PostBridge lawfully, keep your account access secure, and review AI-generated content before using or
               publishing it. Connected services remain subject to their own terms.
             </p>
@@ -288,7 +288,7 @@ function RegistrationConsentDialog({
 
         <article className="mt-4 rounded-2xl border border-line bg-[#f7f9ff] p-4">
           <h3 className="font-black text-ink">AI processing</h3>
-          <p className="mt-2 text-sm leading-6 text-ink-soft">
+          <p className="mt-2 text-sm/6 text-ink-soft">
             Google Gemini processing is required to create an account. Post Bridge sends relevant media, captions and
             performance data to Gemini for captions and insights. Instagram comment text is used only where comment
             analysis is enabled. Do not submit data you are not allowed to share.

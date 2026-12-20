@@ -76,7 +76,7 @@ export default function PrivacyPage() {
           aria-label="Data we collect"
           tabIndex={0}
         >
-          <table className="w-full min-w-[30rem] border-collapse text-left text-sm leading-6">
+          <table className="w-full min-w-[30rem] border-collapse text-left text-sm/6">
             <thead className="bg-canvas text-ink">
               <tr>
                 {["Data", "Examples", "Why we collect it"].map((column) => (

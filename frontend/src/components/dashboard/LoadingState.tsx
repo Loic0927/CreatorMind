@@ -67,7 +67,7 @@ export function LoadingState({ label, description, inline = false }: LoadingStat
           <span className="loading-dot" />
           <span className="loading-dot" />
         </div>
-        {description ? <p className="mt-5 max-w-sm text-sm leading-6 text-muted">{description}</p> : null}
+        {description ? <p className="mt-5 max-w-sm text-sm/6 text-muted">{description}</p> : null}
       </div>
     </div>
   );

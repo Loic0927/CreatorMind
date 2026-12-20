@@ -124,7 +124,7 @@ export function TikTokPostTab({
           ) : null}
           <Card>
             <h2 className="text-xl font-black">Audience comments</h2>
-            <p className="mt-4 text-sm leading-5 text-muted">
+            <p className="mt-4 text-sm text-muted">
               {analysis?.audience_comments.message ??
                 "TikTok Display API provides the public comment count, but not comment text."}
             </p>

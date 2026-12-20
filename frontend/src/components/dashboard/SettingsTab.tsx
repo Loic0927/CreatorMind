@@ -413,7 +413,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-muted">TikTok connection</p>
-              <h2 className="mt-1 text-lg font-black">
+              <h2 id="tiktok-connection" className="mt-1 text-lg font-black">
                 {tikTokConnection?.connected
                   ? `@${tikTokConnection.display_name || "TikTok account"}`
                   : tikTokConnection
@@ -436,7 +436,7 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
                   Log in
                 </button>
                 {!tikTokConnection.configured ? (
-                  <p className="max-w-xs text-xs leading-5 text-muted sm:text-right">
+                  <p className="max-w-xs text-xs/5 text-muted sm:text-right">
                     TikTok Login Kit must be configured before you can connect an account.
                   </p>
                 ) : null}

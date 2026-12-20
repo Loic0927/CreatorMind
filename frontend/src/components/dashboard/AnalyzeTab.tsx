@@ -311,7 +311,7 @@ export function AnalyzeTab({
           {analysis ? (
             <Card>
               <h2 className="text-xl font-black">Audience comments</h2>
-              <p className="mt-4 text-sm leading-5 text-muted">
+              <p className="mt-4 text-sm text-muted">
                 {analysis.audience_comments.description ??
                   analysis.audience_comments.message ??
                   "Audience comments are not available yet."}
@@ -339,7 +339,7 @@ export function AnalyzeTab({
                     <ul className="mt-2 divide-y divide-line border-t border-line">
                       {analysis.audience_comments.items.map((comment) => (
                         <li key={`${comment.timestamp}-${comment.text}`} className="py-3">
-                          <p className="whitespace-pre-wrap text-sm leading-5 text-ink">{comment.text}</p>
+                          <p className="whitespace-pre-wrap text-sm text-ink">{comment.text}</p>
                           <p className="mt-1 text-xs text-muted">
                             {shortDate(comment.timestamp)} · {comment.like_count}{" "}
                             {comment.like_count === 1 ? "like" : "likes"}

@@ -546,7 +546,7 @@ const styles = StyleSheet.create({
   brandLetters: { color: colors.white, fontSize: 12, fontWeight: "900" },
   brandName: { color: colors.ink, fontSize: 17, fontWeight: "900" },
   brandAccount: { marginTop: 1, color: colors.muted, fontSize: 11 },
-  tintedInput: { borderWidth: 0, backgroundColor: colors.field },
+  tintedInput: { borderWidth: 0 },
   hashtagInput: { color: colors.primary },
   publishNote: { color: "#B45309", fontSize: 13, lineHeight: 19 },
   directNote: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },

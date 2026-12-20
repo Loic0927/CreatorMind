@@ -37,6 +37,16 @@ const textareaClass = "w-full rounded-2xl bg-field p-4 outline-none focus:ring-2
 type SelectedMedia = CaptionMedia & { name: string; preview: string; kind: "image" | "video" };
 type ImageMimeType = "image/jpeg" | "image/png" | "image/webp";
 
+function publishedPostUrl(publication: PublicationResult | null) {
+  if (publication?.status !== "published" || !publication.permalink) return null;
+  try {
+    const url = new URL(publication.permalink);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function readDataUrl(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -76,14 +86,16 @@ export function CreateTab({ session }: { session: Session }) {
   const [result, setResult] = useState<{ caption: string; hashtags: string } | null>(null);
   const [capabilities, setCapabilities] = useState<PublishingCapability[]>([]);
   const [sharing, setSharing] = useState<SocialPlatform | null>(null);
-  const [publicationResults, setPublicationResults] = useState<PublicationResult[]>([]);
+  const [publication, setPublication] = useState<PublicationResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [consentDialogOpen, setConsentDialogOpen] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [error, setError] = useState("");
   const resultRef = useRef<HTMLDivElement>(null);
+  const postLinkRef = useRef<HTMLAnchorElement>(null);
   const shouldScrollToResult = useRef(false);
   const effectiveGoal = goal === "Other" ? customGoal.trim() : goal;
+  const permalink = publishedPostUrl(publication);
 
   useEffect(() => {
     getPublishingCapabilities(session)
@@ -100,10 +112,15 @@ export function CreateTab({ session }: { session: Session }) {
     return () => window.cancelAnimationFrame(frame);
   }, [busy, result]);
 
+  useEffect(() => {
+    if (permalink) postLinkRef.current?.click();
+  }, [permalink]);
+
   const chooseMedia = async (file?: File) => {
     if (!file) return;
     setError("");
     setResult(null);
+    setPublication(null);
     if (!allowedTypes.includes(file.type)) return setError("Choose a JPG, PNG, WebP, MP4, WebM or MOV file.");
     if (file.size > maxMediaBytes) return setError("Choose a file smaller than 7 MB.");
     const kind = file.type.startsWith("video/") ? "video" : "image";
@@ -126,6 +143,7 @@ export function CreateTab({ session }: { session: Session }) {
     shouldScrollToResult.current = true;
     setBusy(true);
     setError("");
+    setPublication(null);
     try {
       setResult(
         await caption(session, {
@@ -180,10 +198,10 @@ export function CreateTab({ session }: { session: Session }) {
   };
 
   const share = async (platform: SocialPlatform) => {
-    if (!result || !media || media.kind !== "image") return;
+    if (sharing || busy || !result || !media || media.kind !== "image") return;
     setSharing(platform);
     setError("");
-    setPublicationResults([]);
+    setPublication(null);
     try {
       const response = await publishPost(session, {
         platforms: [platform],
@@ -191,7 +209,12 @@ export function CreateTab({ session }: { session: Session }) {
         hashtags: result.hashtags,
         image: { mime_type: media.mime_type as ImageMimeType, data: media.data },
       });
-      setPublicationResults(response.results);
+      const outcome = response.results.find((item) => item.platform === platform);
+      if (outcome) {
+        setPublication(outcome);
+      } else {
+        setError(`${platform} did not return a publication result.`);
+      }
     } catch (reason) {
       setError(errorMessage(reason, `Could not share to ${platform}.`));
     } finally {
@@ -258,6 +281,7 @@ export function CreateTab({ session }: { session: Session }) {
                 onClick={() => {
                   setMedia(null);
                   setResult(null);
+                  setPublication(null);
                 }}
                 className="shrink-0 font-bold text-primary-hover"
               >
@@ -303,14 +327,14 @@ export function CreateTab({ session }: { session: Session }) {
             Use account context
           </label>
           <button
-            disabled={busy || (!information.trim() && !media) || !effectiveGoal || !selected.length}
+            disabled={busy || Boolean(sharing) || (!information.trim() && !media) || !effectiveGoal || !selected.length}
             onClick={() => void generate()}
             className="mt-5 w-full rounded-2xl bg-primary py-4 font-black text-white hover:bg-primary-hover disabled:opacity-50"
           >
             {busy ? "Creating…" : "Create caption"}
           </button>
         </Panel>
-        {busy ? <LoadingState label="Creating your post" /> : null}
+        {busy || sharing ? <LoadingState label={sharing ? `Publishing to ${sharing}` : "Creating your post"} /> : null}
         <div ref={resultRef} className="contents">
           {result ? (
             <Panel>
@@ -335,7 +359,7 @@ export function CreateTab({ session }: { session: Session }) {
                     <button
                       key={platform}
                       type="button"
-                      disabled={Boolean(blocker) || Boolean(sharing)}
+                      disabled={busy || Boolean(blocker) || Boolean(sharing)}
                       title={blocker ?? undefined}
                       onClick={() => void share(platform)}
                       className="min-h-12 rounded-2xl bg-primary px-4 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:bg-selected disabled:text-muted"
@@ -345,14 +369,31 @@ export function CreateTab({ session }: { session: Session }) {
                   );
                 })}
               </div>
-              {publicationResults.map((item) => (
-                <p
-                  key={item.platform}
-                  className={`mt-3 text-sm font-semibold ${item.status === "published" ? "text-green-700" : "text-danger"}`}
-                >
-                  {item.message}
-                </p>
-              ))}
+              {publication ? (
+                <div role="status" className="mt-3 space-y-2 text-sm font-semibold">
+                  <p
+                    className={
+                      publication.status === "published"
+                        ? "text-green-700"
+                        : publication.status === "publishing"
+                          ? "text-ink"
+                          : "text-danger"
+                    }
+                  >
+                    {publication.message}
+                  </p>
+                  {permalink ? (
+                    <a
+                      ref={postLinkRef}
+                      href={permalink}
+                      rel="noreferrer"
+                      className="inline-block font-bold text-primary-hover underline"
+                    >
+                      View post on {publication.platform}
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
             </Panel>
           ) : null}
         </div>

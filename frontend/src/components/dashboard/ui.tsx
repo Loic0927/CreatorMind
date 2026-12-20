@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export function PageTitle({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <h1 className={`text-2xl font-black leading-tight tracking-tight md:text-3xl ${className}`}>{children}</h1>;
+  return <h1 className={`text-2xl/tight font-black tracking-tight md:text-3xl ${className}`}>{children}</h1>;
 }
 
 /** Large rounded container used by Home, Create and Settings. */

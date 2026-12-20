@@ -76,6 +76,24 @@ it("uses the legacy text when a structured Insight is unavailable", async () => 
   expect(screen.getByText("Old insight.")).toBeInTheDocument();
 });
 
+it("keeps the posts list and sort control visible when TikTok has no tracked posts", async () => {
+  vi.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({ items: [], insight_status: "none" });
+  const user = userEvent.setup();
+  render(<InsightsTab session={session} onOpen={vi.fn()} />);
+
+  expect(await screen.findByRole("heading", { name: "Posts" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sort" })).toHaveTextContent("Sort: Newest");
+
+  await user.click(screen.getByRole("button", { name: "TikTok" }));
+  expect(await screen.findByRole("heading", { name: "Posts" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sort" })).toHaveTextContent("Sort: Newest");
+  for (const column of ["Rank", "Post", "Views", "Likes", "Eng.", "Shares", "Comments", "Date"]) {
+    expect(screen.getByText(column, { exact: true })).toBeInTheDocument();
+  }
+  expect(screen.queryByText("Track a TikTok post first.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+});
+
 it("shows TikTok views ranks independently of row order and reloads them after refresh", async () => {
   const session = { accessToken: "token", expiresAt: "2099-01-01", user: { id: "user", email: "creator@example.com" } };
   const recent = {

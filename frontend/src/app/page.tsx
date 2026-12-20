@@ -112,7 +112,7 @@ export default function HomePage() {
             <h1 className="text-[40px] font-black leading-[1.05] tracking-[-0.035em] md:text-6xl lg:text-7xl">
               Create, publish and understand every post.
             </h1>
-            <p className="mt-5 max-w-[520px] text-lg leading-relaxed text-[#2B3A60]">
+            <p className="mt-5 max-w-[520px] text-lg/relaxed text-[#2B3A60]">
               Turn a photo or short video and a quick brief into a ready post. Save it, publish it when you choose, and
               see how it really performs.
             </p>
@@ -145,7 +145,7 @@ export default function HomePage() {
                   {f.icon}
                 </div>
                 <h3 className="mb-2 text-[22px] font-extrabold tracking-[-0.02em]">{f.title}</h3>
-                <p className="text-base leading-relaxed text-[#4F5F86]">{f.text}</p>
+                <p className="text-base/relaxed text-[#4F5F86]">{f.text}</p>
               </article>
             ))}
           </div>
@@ -161,7 +161,7 @@ export default function HomePage() {
                   {i + 1}
                 </div>
                 <h3 className="mb-2 text-[22px] font-extrabold tracking-[-0.02em]">{s.title}</h3>
-                <p className="text-base leading-relaxed text-[#4F5F86]">{s.text}</p>
+                <p className="text-base/relaxed text-[#4F5F86]">{s.text}</p>
               </article>
             ))}
             <div className="flex flex-col items-start gap-4 rounded-[28px] border border-[#D3DEF3] bg-[#EFF1FB] p-7 md:col-span-2 lg:col-span-4 lg:flex-row lg:items-center lg:gap-8">

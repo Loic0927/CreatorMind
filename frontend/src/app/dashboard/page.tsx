@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Session, connectInstagram, saveSession, storedSession } from "@/lib/postbridge";
+import { Session, connectInstagram, connectTikTok, saveSession, storedSession } from "@/lib/postbridge";
 import { AnalyzeTab } from "@/components/dashboard/AnalyzeTab";
 import type { DashboardPlatform } from "@/components/dashboard/PlatformNavigator";
 import { CreateTab } from "@/components/dashboard/CreateTab";
@@ -76,8 +76,9 @@ export default function DashboardPage() {
   }
   if (!session) return <LoginScreen onLogin={updateSession} />;
 
-  const connect = async () => {
-    window.location.href = (await connectInstagram(session)).authorization_url;
+  const connect = async (platform: DashboardPlatform) => {
+    const startConnection = platform === "Instagram" ? connectInstagram : connectTikTok;
+    window.location.href = (await startConnection(session)).authorization_url;
   };
 
   const navigate = (nextTab: Tab, nextAnalyzeId = "") => {
@@ -109,7 +110,7 @@ export default function DashboardPage() {
             </button>
           ))}
         </nav>
-        <p className="mt-auto break-all rounded-2xl bg-selected p-4 text-sm font-bold leading-5 text-muted">
+        <p className="mt-auto break-all rounded-2xl bg-selected p-4 text-sm font-bold text-muted">
           {session.user.email}
         </p>
       </aside>

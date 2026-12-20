@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CreateTab } from "./CreateTab";
 import { SettingsTab } from "./SettingsTab";
 import { InsightsTab } from "./InsightsTab";
@@ -13,7 +13,9 @@ import {
   disconnectTikTok,
   getAccountContext,
   getConnection,
+  getPublishingCapabilities,
   getTikTokConnection,
+  publishPost,
   updateAccountContext,
 } from "@/lib/postbridge";
 
@@ -70,6 +72,21 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+async function prepareInstagramShare() {
+  vi.mocked(getPublishingCapabilities).mockResolvedValueOnce({ items: [{ platform: "Instagram", available: true }] });
+  vi.mocked(caption).mockResolvedValueOnce({ caption: "Generated caption", hashtags: "#creator" });
+  const user = userEvent.setup();
+  const { container } = render(<CreateTab session={session} />);
+  const fileInput = container.querySelector<HTMLInputElement>("input[type=file]");
+  if (!fileInput) throw new Error("Create media input was not rendered.");
+  await user.upload(fileInput, new File(["image"], "post.png", { type: "image/png" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Create caption" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Create caption" }));
+  const share = await screen.findByRole("button", { name: "Share to Instagram" });
+  await waitFor(() => expect(share).toBeEnabled());
+  return { user, share };
+}
 
 describe("selection controls on active pages", () => {
   it.each([
@@ -183,5 +200,62 @@ describe("selection controls on active pages", () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }));
     expect(document.body.style.overflow).toBe("");
     scrollIntoView.mockRestore();
+  });
+
+  it("plays the PNG animation while sharing, then opens the published post in the same tab", async () => {
+    let completePublication: (value: Awaited<ReturnType<typeof publishPost>>) => void = () => {};
+    vi.mocked(publishPost).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completePublication = resolve;
+        }),
+    );
+    const openLink = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => {
+      openLink.mockRestore();
+    });
+    const { user, share } = await prepareInstagramShare();
+    await user.click(share);
+
+    const dialog = screen.getByRole("dialog", { name: "Publishing to Instagram" });
+    expect(dialog.querySelectorAll('img[src^="/loading/fps"]')).toHaveLength(10);
+    expect(share).toBeDisabled();
+    expect(openLink).not.toHaveBeenCalled();
+
+    const permalink = "https://www.instagram.com/p/example/";
+    await act(async () => {
+      completePublication({
+        results: [{ platform: "Instagram", status: "published", message: "Published successfully.", permalink }],
+      });
+    });
+
+    expect(screen.queryByRole("dialog", { name: "Publishing to Instagram" })).not.toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "View post on Instagram" });
+    expect(link).toHaveAttribute("href", permalink);
+    expect(link).not.toHaveAttribute("target");
+    expect(openLink).toHaveBeenCalledOnce();
+    expect(openLink.mock.contexts[0]).toBe(link);
+  });
+
+  it.each([
+    ["failed", "https://www.instagram.com/p/example/"],
+    ["publishing", "https://www.instagram.com/p/example/"],
+    ["published", undefined],
+    ["published", "javascript:void(0)"],
+  ] as const)("stays on Create for a %s result without a confirmed, safe post link", async (status, permalink) => {
+    vi.mocked(publishPost).mockResolvedValueOnce({
+      results: [{ platform: "Instagram", status, message: "Publication status", permalink }],
+    });
+    const openLink = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    onTestFinished(() => {
+      openLink.mockRestore();
+    });
+    const { user, share } = await prepareInstagramShare();
+    await user.click(share);
+
+    expect(await screen.findByText("Publication status")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Publishing to Instagram" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View post on Instagram" })).not.toBeInTheDocument();
+    expect(openLink).not.toHaveBeenCalled();
   });
 });

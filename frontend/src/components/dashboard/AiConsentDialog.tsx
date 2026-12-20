@@ -33,17 +33,17 @@ export function AiConsentDialog({
         <h2 id="ai-consent-title" className="mt-2 text-2xl font-black text-ink">
           Review AI data use
         </h2>
-        <p className="mt-4 text-sm leading-6 text-ink-soft">
+        <p className="mt-4 text-sm/6 text-ink-soft">
           If you choose to use an AI feature, PostBridge sends the relevant data to the Google Gemini API to create a
           caption, summary, comment summary, or next-post suggestion.
         </p>
         <p className="mt-4 text-sm font-bold text-ink">This can include:</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-ink-soft">
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm/6 text-ink-soft">
           <li>post media and captions;</li>
           <li>Instagram comment text where comment analysis is enabled; and</li>
           <li>performance facts about your posts.</li>
         </ul>
-        <p className="mt-4 text-sm leading-6 text-ink-soft">
+        <p className="mt-4 text-sm/6 text-ink-soft">
           Consent is required to register. If you do not agree, stop using Post Bridge. You can delete an existing
           account in Settings.
         </p>

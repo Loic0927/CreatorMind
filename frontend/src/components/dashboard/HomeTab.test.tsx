@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomeTab } from "./HomeTab";
 import {
@@ -34,6 +34,26 @@ afterEach(() => {
 });
 
 describe("HomeTab", () => {
+  it("shows the same connection entry for Instagram and TikTok when both are disconnected", async () => {
+    vi.mocked(getConnection).mockResolvedValue({ connected: false, configured: true, status: "not_connected" });
+    vi.mocked(getTikTokConnection).mockResolvedValue({ connected: false, configured: true, status: "not_connected" });
+    vi.mocked(getTrackedPosts).mockResolvedValue({ items: [] });
+    vi.mocked(getTikTokTrackedPosts).mockResolvedValue({ items: [] });
+    const connect = vi.fn().mockResolvedValue(undefined);
+    render(<HomeTab session={session} onConnect={connect} />);
+
+    for (const platform of ["Instagram", "TikTok"]) {
+      const section = await screen.findByRole("region", { name: platform });
+      expect(within(section).getByRole("heading", { name: platform })).toBeInTheDocument();
+      const link = within(section).getByRole("link", { name: `Connect ${platform}` });
+      expect(link).toHaveAttribute("href", `/dashboard?tab=settings#${platform.toLowerCase()}-connection`);
+      fireEvent.click(link);
+    }
+
+    expect(connect.mock.calls).toEqual([["Instagram"], ["TikTok"]]);
+    expect(screen.queryByRole("button", { name: "Add a post" })).not.toBeInTheDocument();
+  });
+
   it("keeps tracked posts out of the picker, restores deleted posts, and links tiles to their social posts", async () => {
     vi.stubGlobal(
       "confirm",
@@ -151,6 +171,7 @@ describe("HomeTab", () => {
     expect(instagramLink).toHaveAttribute("href", "/dashboard?tab=settings#instagram-connection");
     fireEvent.click(instagramLink);
     expect(connect).toHaveBeenCalledOnce();
+    expect(connect).toHaveBeenCalledWith("Instagram");
 
     fireEvent.click(screen.getByRole("button", { name: "Add a post" }));
     expect(await screen.findByText("Available TikTok caption")).toBeInTheDocument();

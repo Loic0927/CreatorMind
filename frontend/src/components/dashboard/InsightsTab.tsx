@@ -465,8 +465,6 @@ function TikTokInsights({
       {error ? <p className="mb-3 text-sm text-muted">{error}</p> : null}
       {loading ? (
         <LoadingState label="Preparing your TikTok insights" />
-      ) : !items.length ? (
-        <Card>Track a TikTok post first.</Card>
       ) : (
         <div className="space-y-4">
           {highlights.length === 4 ? (
