@@ -364,12 +364,7 @@ function InsightsContent({
         </section>
       )}
       <InsightSection data={data} onOpen={onOpen} onConsent={onConsent} formatDate={formatDate} />
-      <PostsTable
-        posts={posts}
-        metrics={metrics}
-        onOpen={onOpen}
-        formatDate={formatDate}
-      />
+      <PostsTable posts={posts} metrics={metrics} onOpen={onOpen} formatDate={formatDate} />
     </div>
   );
 }
@@ -396,13 +391,15 @@ function InsightSection({
   const { insight, insight_status: status } = data;
   if (!insight && status !== "pending" && status !== "consent_required") return null;
 
+  const headingClass = "text-center text-base font-black md:text-left";
+  const thumbnailsClass = "mt-3 flex flex-wrap justify-center gap-2 md:justify-start";
   const thumbnail = (post: InsightPost, label: string) => (
     <button
       type="button"
       key={post.tracked_post_id}
       onClick={() => onOpen(post.tracked_post_id)}
       aria-label={`${label}, ${formatDate(post.published_at)}`}
-      className="text-left text-xs text-muted hover:text-primary-hover"
+      className="flex shrink-0 flex-col items-center text-xs text-muted hover:text-primary-hover md:items-start"
     >
       <PostThumbnail url={post.thumbnail_url} className="h-[72px] w-[72px] rounded-lg object-cover" />
       <time dateTime={post.published_at ?? undefined} className="mt-1 block">
@@ -418,27 +415,19 @@ function InsightSection({
       {insight ? (
         <div className="mt-3 grid items-start gap-5 md:grid-cols-3 md:gap-6">
           <div className="border-t-2 border-sky pt-3">
-            <h3 className="text-base font-black">What worked</h3>
-            <div className="mt-3 flex items-start gap-3">
-              {thumbnail(insight.best_post, "Open outstanding post")}
-              <div className="min-w-0">
-                <p className="text-xs font-bold">Outstanding post</p>
-                {insight.selection_basis && (
-                  <p className="mt-0.5 text-xs leading-snug text-muted">{insight.selection_basis}</p>
-                )}
-              </div>
-            </div>
+            <h3 className={headingClass}>What worked</h3>
+            <div className={thumbnailsClass}>{thumbnail(insight.best_post, "Open outstanding post")}</div>
             <InsightBullets entries={insight.strengths} />
           </div>
           <div className="border-t-2 border-line-strong pt-3">
-            <h3 className="text-base font-black">Needs improvement</h3>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <h3 className={headingClass}>Needs improvement</h3>
+            <div className={thumbnailsClass}>
               {insight.weakest_posts.map((post, index) => thumbnail(post, `Open weaker post ${index + 1}`))}
             </div>
             <InsightBullets entries={insight.weaknesses} />
           </div>
-          <div className="rounded-xl border-t-2 border-primary bg-selected px-4 py-3">
-            <h3 className="text-base font-black text-selected-ink">Next post recipe</h3>
+          <div className="border-t-2 border-primary pt-3">
+            <h3 className={`${headingClass} text-selected-ink`}>Next post recipe</h3>
             <InsightBullets entries={insight.next_post_plan} numbered />
           </div>
         </div>
@@ -553,6 +542,7 @@ function PostsTable({
           <UnifiedSelect
             label="Sort"
             title="Sort posts"
+            mobilePresentation="popover"
             options={(["newest", ...metrics] as SortKey[]).map((value) => ({
               value,
               label: sortLabels[value],

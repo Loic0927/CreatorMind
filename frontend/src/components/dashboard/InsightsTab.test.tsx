@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { getAccountInsights, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "@/lib/postbridge";
 import { InsightsTab } from "./InsightsTab";
 
@@ -64,16 +64,23 @@ it("shows Instagram insight sections, dated thumbnails and bold facts", async ()
   render(<InsightsTab session={session} onOpen={onOpen} />);
   expect(await screen.findByRole("heading", { name: "Insight" })).toBeInTheDocument();
   for (const name of ["What worked", "Needs improvement", "Next post recipe"]) {
-    expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name })).toHaveClass("text-center", "md:text-left");
   }
   expect(screen.queryByText("Legacy copy")).not.toBeInTheDocument();
-  expect(screen.getByText("Outstanding post")).toBeInTheDocument();
-  expect(screen.getByText("Overall performance among mature posts of the same format.")).toBeInTheDocument();
+  expect(screen.queryByText("Outstanding post")).not.toBeInTheDocument();
+  expect(screen.queryByText("Overall performance among mature posts of the same format.")).not.toBeInTheDocument();
   expect(screen.getByText("0.25%").tagName).toBe("STRONG");
   expect(screen.queryByText("Extra observation.")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open outstanding post, Sep 1, 2026" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Open weaker post 1, Dec 1, 2025" }));
-  expect(onOpen).toHaveBeenCalledWith("weak");
+  const outstanding = screen.getByRole("button", { name: "Open outstanding post, Sep 1, 2026" });
+  const weaker = screen.getByRole("button", { name: "Open weaker post 1, Dec 1, 2025" });
+  for (const thumbnail of [outstanding, weaker]) {
+    expect(thumbnail).toHaveClass("shrink-0");
+    expect(thumbnail.parentElement).toHaveClass("justify-center", "md:justify-start");
+  }
+  await userEvent.click(outstanding);
+  expect(onOpen).toHaveBeenLastCalledWith("best");
+  await userEvent.click(weaker);
+  expect(onOpen).toHaveBeenLastCalledWith("weak");
 });
 
 it("shows the pending status with the table while a matching Insight is generated", async () => {
@@ -151,6 +158,41 @@ it("keeps the posts list and sort control visible when TikTok has no tracked pos
   }
   expect(screen.queryByText("Track a TikTok post first.")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["Instagram", "Reach"],
+  ["TikTok", "Likes"],
+])("uses the selected value and an anchored sort dropdown on mobile for %s", async (platform, option) => {
+  const matchMedia = window.matchMedia;
+  const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === "(max-width: 639px)",
+  }));
+  onTestFinished(() => {
+    media.mockRestore();
+  });
+  if (platform === "TikTok") {
+    vi.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({ items: [] });
+  }
+  const user = userEvent.setup();
+  render(<InsightsTab session={session} onOpen={vi.fn()} />);
+  if (platform === "TikTok") {
+    await user.click(screen.getByRole("button", { name: platform }));
+  }
+
+  const trigger = await screen.findByRole("button", { name: "Sort posts: Newest" });
+  expect(trigger.textContent).toBe("Newest");
+  await user.click(trigger);
+  const listbox = screen.getByRole("listbox", { name: "Sort" });
+  expect(listbox.closest(".unified-select-popover")).toHaveAttribute("data-placement", "bottom");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  await user.click(within(listbox).getByRole("option", { name: option }));
+  expect(trigger).toHaveAccessibleName(`Sort posts: ${option}`);
+  expect(trigger.textContent).toBe(option);
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("columnheader", { name: option })).toHaveAttribute("aria-sort", "descending");
 });
 
 it("shows TikTok views ranks independently of row order and reloads them after refresh", async () => {

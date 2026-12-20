@@ -16,6 +16,7 @@ type UnifiedSelectProps = {
   multiple?: boolean;
   max?: number;
   compact?: boolean;
+  mobilePresentation?: "sheet" | "popover";
   placeholder?: string;
   disabled?: boolean;
   error?: string;
@@ -39,6 +40,7 @@ export function UnifiedSelect({
   multiple = false,
   max,
   compact = false,
+  mobilePresentation = "sheet",
   placeholder = "Choose an option",
   disabled = false,
   error,
@@ -55,6 +57,8 @@ export function UnifiedSelect({
   const [search, setSearch] = useState("");
   const [isSmall, setIsSmall] = useState(false);
   const [desktopPlacement, setDesktopPlacement] = useState<"bottom start" | "top start">("bottom start");
+  const useMobilePopover = isSmall && mobilePresentation === "popover";
+  const useBottomSheet = isSmall && !useMobilePopover;
   const selected = useMemo(
     () => new Set(multiple ? values : options.some((option) => option.value === value) ? [value] : []),
     [multiple, options, value, values],
@@ -123,10 +127,12 @@ export function UnifiedSelect({
   };
 
   const triggerText = selectedOptions[0]?.label;
+  const triggerLabel = compact ? label : `Choose ${label}`;
+  const valueOnly = compact && useMobilePopover;
   const panel = (
     <div className="unified-select-panel-inner">
-      {isSmall ? <div className="unified-select-handle" aria-hidden="true" /> : null}
-      {isSmall ? <h2 className="unified-select-sheet-title">{title || label}</h2> : null}
+      {useBottomSheet ? <div className="unified-select-handle" aria-hidden="true" /> : null}
+      {useBottomSheet ? <h2 className="unified-select-sheet-title">{title || label}</h2> : null}
       {searchable ? (
         <input
           aria-label={`Search ${label}`}
@@ -187,7 +193,7 @@ export function UnifiedSelect({
           {values.length} of {max} selected
         </div>
       ) : null}
-      {isSmall && multiple ? (
+      {useBottomSheet && multiple ? (
         <button type="button" className="unified-select-done" onClick={() => changeOpen(false)}>
           Done
         </button>
@@ -207,7 +213,7 @@ export function UnifiedSelect({
         ref={triggerRef}
         type="button"
         isDisabled={disabled}
-        aria-label={compact ? label : `Choose ${label}`}
+        aria-label={valueOnly && triggerText ? `${title || label}: ${triggerText}` : triggerLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={`${id}-listbox`}
@@ -226,7 +232,7 @@ export function UnifiedSelect({
                 <span className="unified-select-chip">+{selectedOptions.length - 2}</span>
               ) : null}
             </span>
-          ) : compact && triggerText ? (
+          ) : compact && !valueOnly && triggerText ? (
             `${label}: ${triggerText}`
           ) : (
             triggerText || placeholder
@@ -234,7 +240,7 @@ export function UnifiedSelect({
         </span>
         <ChevronIcon />
       </Button>
-      {isSmall ? (
+      {useBottomSheet ? (
         <ModalOverlay isOpen={open} onOpenChange={changeOpen} isDismissable className="unified-select-scrim">
           <Modal className="unified-select-sheet">
             <Dialog aria-label={title || label}>{panel}</Dialog>
@@ -245,7 +251,7 @@ export function UnifiedSelect({
           triggerRef={triggerRef}
           isOpen={open}
           onOpenChange={changeOpen}
-          placement={desktopPlacement}
+          placement={useMobilePopover ? "bottom start" : desktopPlacement}
           offset={6}
           shouldFlip
           isNonModal
