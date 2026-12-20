@@ -237,7 +237,10 @@ describe("TikTokPostTab", () => {
       render(<TikTokPostTab session={session} trackedId="tracked" onBack={() => {}} />);
     });
     expect(screen.getByText("Old summary.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+    const refresh = screen.getByRole("button", { name: "Refresh metrics" });
+    expect(refresh.parentElement).toHaveClass("mt-auto", "items-end", "justify-between");
+    expect(refresh.previousElementSibling).toHaveTextContent("Video · 4 days");
+    fireEvent.click(refresh);
     expect(screen.queryByText("Old summary.")).not.toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(299_999));

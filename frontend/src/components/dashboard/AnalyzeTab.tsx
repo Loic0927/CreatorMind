@@ -17,10 +17,11 @@ import { errorMessage, formatNumber, formatRate } from "@/lib/format";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
-import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
+import { AnalysisPostMeta, FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import { PostCaption } from "@/components/dashboard/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
+import { splitPostCaption } from "../../../../shared/postCaption";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong";
@@ -162,7 +163,9 @@ export function AnalyzeTab({
                   ) : (
                     <div className="mb-4 aspect-video w-full rounded-2xl bg-selected" />
                   )}
-                  <p className="line-clamp-2 font-bold">{item.caption || "TikTok post"}</p>
+                  <p className="line-clamp-2 break-words font-bold">
+                    {splitPostCaption(item.caption).caption || "TikTok post"}
+                  </p>
                   <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
                     <Metric label="Likes" value={item.likes ?? undefined} />
                     <Metric label="Views" value={item.views ?? undefined} />
@@ -191,7 +194,9 @@ export function AnalyzeTab({
                   ) : (
                     <div className="mb-4 aspect-video w-full rounded-2xl bg-selected" />
                   )}
-                  <p className="line-clamp-2 font-bold">{item.media.caption || "Instagram post"}</p>
+                  <p className="line-clamp-2 break-words font-bold">
+                    {splitPostCaption(item.media.caption).caption || "Instagram post"}
+                  </p>
                   <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
                     <Metric label="Likes" value={item.latest?.likes} />
                     <Metric label="Reach" value={item.latest?.reach} />
@@ -252,17 +257,11 @@ export function AnalyzeTab({
               )}
               <div className="flex min-w-0 flex-1 flex-col">
                 <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
-                <p className="mt-1 text-[13px] text-muted">
-                  {shortDate(post.media.published_at)} · {analysis?.media_format ?? "Post"} · {analysis?.age_days ?? 0}{" "}
-                  days
-                </p>
-                <button
-                  onClick={report.refresh}
-                  disabled={cooldown}
-                  className="-ml-3 mt-auto flex min-h-11 w-fit items-end px-3 pb-0 text-[13px] font-semibold text-primary disabled:opacity-50"
-                >
-                  {cooldown ? "Refreshed" : "Refresh metrics"}
-                </button>
+                <AnalysisPostMeta
+                  description={`${shortDate(post.media.published_at)} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
+                  refreshed={cooldown}
+                  onRefresh={report.refresh}
+                />
               </div>
             </div>
             <div className="mt-5 grid grid-cols-3 gap-3">

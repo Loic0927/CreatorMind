@@ -224,12 +224,16 @@ describe("TrackingReportScreen", () => {
     async (platform) => {
       const instagram = Array.from({ length: 3 }, (_, index) => {
         const post = postWithUnavailableComparison("too_early", "same_age");
-        return { ...post, tracking: { id: `ig-${index}` }, media: { ...post.media, caption: `Post ${index}` } };
+        return {
+          ...post,
+          tracking: { id: `ig-${index}` },
+          media: { ...post.media, caption: `Post ${index} #cardtag` },
+        };
       });
       const tiktok = Array.from({ length: 3 }, (_, index) => ({
         ...tikTokPost("Example summary"),
         id: `tt-${index}`,
-        caption: `Post ${index}`,
+        caption: `Post ${index} #cardtag`,
       }));
       if (platform === "Instagram") {
         jest.mocked(getTrackedPosts).mockResolvedValueOnce({ items: instagram });
@@ -247,8 +251,11 @@ describe("TrackingReportScreen", () => {
       expect(view.getAllByText("Likes")).toHaveLength(3);
       expect(view.getAllByText(platform === "Instagram" ? "Reach" : "Views")).toHaveLength(3);
       expect(view.getByText("Post 1").props.numberOfLines).toBe(2);
+      expect(view.queryByText(/#cardtag/)).toBeNull();
       await fireEvent.press(view.getByText("Post 1"));
-      expect(await view.findByText("Refresh metrics")).toBeTruthy();
+      expect(await view.findByText("#cardtag")).toBeTruthy();
+      const refresh = view.getByRole("button", { name: "Refresh metrics" });
+      expect(refresh.parent).toContainElement(view.getByText(/· (Image|Video) ·/));
       expect(platform === "Instagram" ? getTrackedPost : getTikTokTrackedPost).toHaveBeenCalledWith(
         "token",
         platform === "Instagram" ? "ig-1" : "tt-1",

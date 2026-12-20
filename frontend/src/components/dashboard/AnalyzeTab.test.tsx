@@ -69,24 +69,32 @@ afterEach(() => {
 });
 
 describe("AnalyzeTab", () => {
-  it("shows tracked TikTok posts in the TikTok navigator", async () => {
-    vi.mocked(getTrackedPosts).mockResolvedValueOnce({ items: [] });
+  it.each(["Instagram", "TikTok"] as const)("shows the %s card caption without hashtags", async (platform) => {
+    const caption = "Newest tracked post";
+    const post = postWithUnavailableComparison(null, "lifetime");
+    vi.mocked(getTrackedPosts).mockResolvedValueOnce({
+      items: platform === "Instagram" ? [{ ...post, media: { ...post.media, caption: caption + " #cardtag" } }] : [],
+    });
     vi.mocked(getTikTokTrackedPosts).mockResolvedValueOnce({
-      items: [
-        {
-          id: "tracked-tiktok",
-          video_id: "video",
-          caption: "Newest TikTok post",
-          published_at: "2026-11-24T00:00:00Z",
-          created_at: "2026-11-24T00:00:00Z",
-        },
-      ],
+      items:
+        platform === "TikTok"
+          ? [
+              {
+                id: "tracked-tiktok",
+                video_id: "video",
+                caption: caption + " #cardtag",
+                published_at: "2026-11-24T00:00:00Z",
+                created_at: "2026-11-24T00:00:00Z",
+              },
+            ]
+          : [],
     });
 
     render(<AnalyzeTab session={session} onClear={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "TikTok" }));
+    if (platform === "TikTok") fireEvent.click(screen.getByRole("button", { name: platform }));
 
-    expect(await screen.findByText("Newest TikTok post")).toBeInTheDocument();
+    expect(await screen.findByText(caption)).toHaveClass("line-clamp-2");
+    expect(screen.queryByText(/#cardtag/)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -216,6 +224,9 @@ describe("AnalyzeTab", () => {
     render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
 
     expect(await screen.findByText("A tracked post")).toBeInTheDocument();
+    const refresh = screen.getByRole("button", { name: "Refresh metrics" });
+    expect(refresh.parentElement).toHaveClass("mt-auto", "items-end", "justify-between");
+    expect(refresh.previousElementSibling).toHaveTextContent("Image · 1 days");
     expect(refreshTrackedPost).not.toHaveBeenCalled();
   });
 

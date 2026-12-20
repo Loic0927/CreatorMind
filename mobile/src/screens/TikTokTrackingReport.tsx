@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
+import { AnalysisPostMeta } from "../components/AnalysisPostMeta";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
 import { FeedbackBlock, PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
@@ -10,6 +11,7 @@ import { useAnalysisReport } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
+import { splitPostCaption } from "../../../shared/postCaption";
 
 const labels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -90,7 +92,7 @@ export function TikTokTrackingReport({
           <AnalyzePostGrid
             cards={posts.map((item) => ({
               id: item.id,
-              caption: item.caption || "TikTok post",
+              caption: splitPostCaption(item.caption).caption || "TikTok post",
               image: item.thumbnail_url,
               metrics: [
                 { label: "Views", value: count(item.views) },
@@ -144,12 +146,12 @@ export function TikTokTrackingReport({
               )}
               <View style={styles.heroText}>
                 <PostCaption key={post.id} value={post.caption} fallback="TikTok post" />
-                <Text style={styles.muted}>
-                  {shortDate(post.published_at)} · Video · {analysis?.age_days ?? 0} days
-                </Text>
-                <Pressable disabled={cooldown || pending} onPress={report.refresh} style={styles.textButton}>
-                  <Text style={styles.link}>{cooldown ? "Refreshed" : "Refresh metrics"}</Text>
-                </Pressable>
+                <AnalysisPostMeta
+                  description={`${shortDate(post.published_at)} · Video · ${analysis?.age_days ?? 0} days`}
+                  refreshed={cooldown}
+                  disabled={pending}
+                  onRefresh={report.refresh}
+                />
               </View>
             </View>
             <View style={styles.metrics}>

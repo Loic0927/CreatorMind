@@ -3,6 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { LoadingAnimation } from "../components/LoadingAnimation";
 import { AiConsentModal } from "../components/AiConsentModal";
 import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
+import { AnalysisPostMeta } from "../components/AnalysisPostMeta";
 import {
   ApiError,
   getTrackedPost,
@@ -17,6 +18,7 @@ import { PostCaption } from "../components/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "../lib/instagram-report";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
+import { splitPostCaption } from "../../../shared/postCaption";
 
 const labels: Record<MetricKey, string> = {
   views: "Views",
@@ -153,7 +155,7 @@ function InstagramTrackingReport({
           <AnalyzePostGrid
             cards={posts.map((item) => ({
               id: item.tracking.id,
-              caption: item.media.caption || "Instagram post",
+              caption: splitPostCaption(item.media.caption).caption || "Instagram post",
               image: item.media.thumbnail_url || item.media.media_url,
               metrics: [
                 { label: "Likes", value: count(item.latest?.likes) },
@@ -203,13 +205,11 @@ function InstagramTrackingReport({
                 )}
                 <View style={styles.heroText}>
                   <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
-                  <Text style={styles.muted}>
-                    {new Date(post.media.published_at).toLocaleDateString()} · {analysis?.media_format ?? "Post"} ·{" "}
-                    {analysis?.age_days ?? 0} days
-                  </Text>
-                  <Pressable disabled={cooldown} onPress={report.refresh} style={styles.textButton}>
-                    <Text style={styles.link}>{cooldown ? "Refreshed" : "Refresh metrics"}</Text>
-                  </Pressable>
+                  <AnalysisPostMeta
+                    description={`${new Date(post.media.published_at).toLocaleDateString()} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
+                    refreshed={cooldown}
+                    onRefresh={report.refresh}
+                  />
                 </View>
               </View>
               <View style={styles.metrics}>
