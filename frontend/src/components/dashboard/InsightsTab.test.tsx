@@ -124,22 +124,15 @@ it("links the shared summary to posts and sorts the Instagram table by header", 
 
   const table = within(screen.getByRole("table", { name: "Posts" }));
   const rows = () => table.getAllByRole("row").slice(1);
-  const rankHeader = table.getByRole("button", { name: "Rank" });
-  expect(rankHeader).toHaveAttribute("title", "Rank by views among mature posts of the same format");
-  expect(rows()[0]).toHaveTextContent("#2");
-  expect(rows()[1]).not.toHaveTextContent("Top reach");
+  expect(table.queryByRole("columnheader", { name: /Rank/ })).not.toBeInTheDocument();
+  expect(rows()[0]).toHaveTextContent("Dec 2");
   expect(table.getByRole("columnheader", { name: "Date" })).toHaveAttribute("aria-sort", "descending");
-  expect(within(rows()[0]).getByText("Dec 2").closest("td")).not.toHaveClass("font-black");
 
-  await user.click(rankHeader);
-  expect(table.getByRole("columnheader", { name: /Rank/ })).toHaveAttribute("aria-sort", "ascending");
-  expect(rows()[0]).toHaveTextContent("#1");
-  await user.click(rankHeader);
-  expect(rows()[0]).toHaveTextContent("#1"); // no toggle: always best-first
   await user.click(table.getByRole("button", { name: "Reach" }));
   expect(table.getByRole("columnheader", { name: "Reach" })).toHaveAttribute("aria-sort", "descending");
-  expect(rows()[0]).toHaveTextContent("#1");
-  expect(within(rows()[0]).getByText("#1").closest("td")).toHaveClass("text-muted");
+  expect(rows()[0]).not.toHaveTextContent("Dec 2");
+  await user.click(table.getByRole("button", { name: "Reach" }));
+  expect(rows()[0]).not.toHaveTextContent("Dec 2"); // no toggle: always highest first
 });
 
 it("keeps the posts list and sort control visible when TikTok has no tracked posts", async () => {
@@ -153,7 +146,7 @@ it("keeps the posts list and sort control visible when TikTok has no tracked pos
   await user.click(screen.getByRole("button", { name: "TikTok" }));
   expect(await screen.findByRole("heading", { name: "Posts" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sort" })).toHaveTextContent("Sort: Newest");
-  for (const column of ["Rank", "Post", "Views", "Likes", "Eng.", "Shares", "Comments", "Date"]) {
+  for (const column of ["Post", "Views", "Likes", "Eng.", "Shares", "Comments", "Date"]) {
     expect(screen.getByRole("columnheader", { name: new RegExp(column) })).toBeInTheDocument();
   }
   expect(screen.queryByText("Track a TikTok post first.")).not.toBeInTheDocument();
@@ -213,9 +206,8 @@ it("shows TikTok views ranks independently of row order and reloads them after r
   render(<InsightsTab session={session} onOpen={onOpen} />);
   await user.click(screen.getByRole("button", { name: "TikTok" }));
 
-  expect(await screen.findByText("#2")).toBeInTheDocument();
-  expect(screen.getByText("–")).toBeInTheDocument();
-  expect(screen.queryByText("#1")).not.toBeInTheDocument();
+  expect(await screen.findByRole("table", { name: "Posts" })).toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: /Rank/ })).not.toBeInTheDocument();
   const summary = within(screen.getByRole("region", { name: "Performance summary" }));
   await user.click(summary.getByRole("button", { name: /Highest views/ }));
   expect(onOpen).toHaveBeenCalledWith("tiktok:recent");
@@ -227,8 +219,5 @@ it("shows TikTok views ranks independently of row order and reloads them after r
 
   await user.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
 
-  expect(await screen.findByText("#3")).toBeInTheDocument();
-  expect(screen.getByText("#1")).toBeInTheDocument();
-  expect(screen.queryByText("–")).not.toBeInTheDocument();
-  expect(refreshTikTokTrackedPost).toHaveBeenCalledWith(session, recent.id);
+  await vi.waitFor(() => expect(refreshTikTokTrackedPost).toHaveBeenCalledWith(session, recent.id));
 });

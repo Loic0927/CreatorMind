@@ -25,7 +25,7 @@ import { UnifiedSelect } from "@/components/ui/UnifiedSelect";
 import { errorMessage, formatMetric, formatNumber } from "@/lib/format";
 
 type MetricColumn = "views" | "reach" | "likes" | "engagement_rate" | "shares" | "saves" | "comments";
-type SortKey = MetricColumn | "rank" | "newest";
+type SortKey = MetricColumn | "newest";
 type Post = {
   id: string;
   thumbnail_url?: string | null;
@@ -46,7 +46,6 @@ type Highlight = {
 const instagramMetrics: MetricColumn[] = ["views", "reach", "engagement_rate", "shares", "saves", "comments"];
 const tiktokMetrics: MetricColumn[] = ["views", "likes", "engagement_rate", "shares", "comments"];
 const sortLabels: Record<SortKey, string> = {
-  rank: "Rank",
   newest: "Newest",
   views: "Views",
   reach: "Reach",
@@ -187,7 +186,6 @@ function InstagramInsights({ session, onOpen }: { session: Session; onOpen: (id:
           highlights={data.highlights}
           posts={posts}
           metrics={instagramMetrics}
-          rankBasis="Rank by views among mature posts of the same format"
           onOpen={onOpen}
           onConsent={() => setConsentOpen(true)}
         />
@@ -278,7 +276,6 @@ function TikTokInsights({ session, onOpen }: { session: Session; onOpen: (id: st
           highlights={tiktokHighlights(posts)}
           posts={posts}
           metrics={tiktokMetrics}
-          rankBasis="Rank by views among mature videos"
           onOpen={onOpen}
           onConsent={() => setConsentOpen(true)}
         />
@@ -322,7 +319,6 @@ function InsightsContent({
   highlights,
   posts,
   metrics,
-  rankBasis,
   onOpen,
   onConsent,
 }: {
@@ -330,7 +326,6 @@ function InsightsContent({
   highlights: Highlight[];
   posts: Post[];
   metrics: MetricColumn[];
-  rankBasis: string;
   onOpen: (id: string) => void;
   onConsent: () => void;
 }) {
@@ -372,7 +367,6 @@ function InsightsContent({
       <PostsTable
         posts={posts}
         metrics={metrics}
-        rankBasis={rankBasis}
         onOpen={onOpen}
         formatDate={formatDate}
       />
@@ -492,13 +486,11 @@ function InsightBullets({ entries, numbered = false }: { entries: string[]; numb
 function PostsTable({
   posts,
   metrics,
-  rankBasis,
   onOpen,
   formatDate,
 }: {
   posts: Post[];
   metrics: MetricColumn[];
-  rankBasis: string;
   onOpen: (id: string) => void;
   formatDate: (value: string) => string;
 }) {
@@ -507,12 +499,11 @@ function PostsTable({
     direction: "descending",
   });
   const [showAll, setShowAll] = useState(false);
-  // Always best-first: rank 1 first, newest first, highest metric first.
+  // Always best-first: newest first, highest metric first.
   const sortBy = (key: SortKey) => {
-    setSorting({ key, direction: key === "rank" ? "ascending" : "descending" });
+    setSorting({ key, direction: "descending" });
   };
   const sortValue = (post: Post) => {
-    if (sorting.key === "rank") return post.rank;
     if (sorting.key === "newest") {
       const timestamp = Date.parse(post.published_at);
       return Number.isNaN(timestamp) ? null : timestamp;
@@ -527,7 +518,6 @@ function PostsTable({
     return sorting.direction === "ascending" ? left - right : right - left;
   });
   const visible = showAll ? sorted : sorted.slice(0, collapsedCount);
-  const rankStyle = sorting.key === "rank" ? "text-ink" : "text-muted";
 
   // On small screens only the column chosen in the Sort menu is shown.
   const mobile = (key: SortKey) => (sorting.key === key ? "" : "hidden sm:table-cell");
@@ -563,7 +553,7 @@ function PostsTable({
           <UnifiedSelect
             label="Sort"
             title="Sort posts"
-            options={(["newest", "rank", ...metrics] as SortKey[]).map((value) => ({
+            options={(["newest", ...metrics] as SortKey[]).map((value) => ({
               value,
               label: sortLabels[value],
             }))}
@@ -580,7 +570,6 @@ function PostsTable({
         >
           <thead className="border-b border-line text-xs text-muted">
             <tr>
-              {sortHeader("rank", "Rank", `pl-1 pr-2 ${rankStyle}`, rankBasis)}
               <th scope="col" className="w-[150px] pl-1 pr-2 text-left font-medium">
                 Post
               </th>
@@ -600,9 +589,6 @@ function PostsTable({
               const date = formatDate(post.published_at);
               return (
                 <tr key={post.id} className="cursor-pointer hover:bg-subtle" onClick={() => onOpen(post.id)}>
-                  <td className={`pl-1 pr-2 tabular-nums ${rankStyle} ${mobile("rank")}`}>
-                    {post.rank == null ? "–" : `#${post.rank}`}
-                  </td>
                   <td className="py-2.5 pl-1 pr-2">
                     <div className="flex items-center gap-2">
                       <button
