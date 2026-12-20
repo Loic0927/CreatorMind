@@ -255,7 +255,7 @@ export function CreateTab({ session }: { session: Session }) {
       ref={createRef}
       aria-label="Create"
       tabIndex={-1}
-      className="mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:scroll-mt-7"
+      className="mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:w-4/5 lg:max-w-[44.8rem] lg:scroll-mt-7"
     >
       <ErrorBanner message={error} />
       {preview ? (

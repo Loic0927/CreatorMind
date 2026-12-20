@@ -5,6 +5,7 @@ import { AnalyzePostGrid } from "../components/AnalyzePostGrid";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { parseSummary, SummarySections } from "../lib/summary";
 import { FeedbackBlock, PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
+import { PostCaption } from "../components/PostCaption";
 import { useAnalysisReport } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
@@ -142,9 +143,7 @@ export function TikTokTrackingReport({
                 <View style={styles.cover} />
               )}
               <View style={styles.heroText}>
-                <Text numberOfLines={1} style={styles.caption}>
-                  {post.caption || "TikTok post"}
-                </Text>
+                <PostCaption key={post.id} value={post.caption} fallback="TikTok post" />
                 <Text style={styles.muted}>
                   {shortDate(post.published_at)} · Video · {analysis?.age_days ?? 0} days
                 </Text>
@@ -319,8 +318,7 @@ const styles = StyleSheet.create({
   backText: { fontSize: 30, color: colors.ink },
   hero: { flexDirection: "row", gap: 12 },
   cover: { width: 86, height: 86, borderRadius: 12, backgroundColor: colors.lineStrong },
-  heroText: { flex: 1 },
-  caption: { color: colors.ink, fontWeight: "900" },
+  heroText: { flex: 1, minWidth: 0 },
   metrics: { flexDirection: "row", gap: 8 },
   headline: { flex: 1 },
   headlineValue: { color: colors.ink, fontSize: 22, fontWeight: "900" },

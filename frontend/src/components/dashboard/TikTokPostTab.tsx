@@ -7,6 +7,7 @@ import { Card, PageTitle } from "@/components/dashboard/ui";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
+import { PostCaption } from "@/components/dashboard/PostCaption";
 import { useAnalysisReport } from "@/lib/instagram-report";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
@@ -76,7 +77,7 @@ export function TikTokPostTab({
                 <div className="h-[104px] w-[104px] shrink-0 rounded-2xl bg-line-strong" />
               )}
               <div className="flex min-w-0 flex-1 flex-col">
-                <p className="truncate text-[17px] font-black lg:text-lg">{post.caption || "TikTok post"}</p>
+                <PostCaption key={post.id} value={post.caption} fallback="TikTok post" />
                 <p className="mt-1 text-[13px] text-muted">
                   {post.published_at ? shortDate(post.published_at) : "Date unavailable"} · Video ·{" "}
                   {analysis?.age_days ?? 0} days

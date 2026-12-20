@@ -169,7 +169,7 @@ describe("selection controls on active pages", () => {
     const insightsLayout = insights.container.firstElementChild?.className;
     expect({ createLayout, settingsLayout, insightsLayout }).toMatchInlineSnapshot(`
       {
-        "createLayout": "mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:scroll-mt-7",
+        "createLayout": "mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:w-4/5 lg:max-w-[44.8rem] lg:scroll-mt-7",
         "insightsLayout": "mx-auto w-full max-w-[880px]",
         "settingsLayout": "mx-auto w-full lg:w-[80%]",
       }

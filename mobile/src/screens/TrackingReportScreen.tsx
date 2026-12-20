@@ -13,6 +13,7 @@ import {
 import { MetricKey, RangeRow, TikTokTrackedPost, TrackedPost } from "../types";
 import { colors } from "../theme/colors";
 import { PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
+import { PostCaption } from "../components/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "../lib/instagram-report";
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
@@ -201,9 +202,7 @@ function InstagramTrackingReport({
                   <View style={styles.cover} />
                 )}
                 <View style={styles.heroText}>
-                  <Text numberOfLines={1} style={styles.caption}>
-                    {post.media.caption || "Instagram post"}
-                  </Text>
+                  <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
                   <Text style={styles.muted}>
                     {new Date(post.media.published_at).toLocaleDateString()} · {analysis?.media_format ?? "Post"} ·{" "}
                     {analysis?.age_days ?? 0} days
@@ -415,8 +414,7 @@ const styles = StyleSheet.create({
   },
   hero: { flexDirection: "row", gap: 12 },
   cover: { width: 86, height: 86, borderRadius: 12, backgroundColor: colors.lineStrong },
-  heroText: { flex: 1 },
-  caption: { fontWeight: "800", color: colors.ink },
+  heroText: { flex: 1, minWidth: 0 },
   muted: { color: colors.muted, fontSize: 12 },
   textButton: { minHeight: 44, justifyContent: "flex-end", alignSelf: "flex-start" },
   link: { color: colors.primary, fontSize: 13, fontWeight: "700" },

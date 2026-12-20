@@ -19,6 +19,7 @@ import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/Pla
 import { Card, ErrorBanner, Metric, PageTitle } from "@/components/dashboard/ui";
 import { FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
+import { PostCaption } from "@/components/dashboard/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
@@ -250,7 +251,7 @@ export function AnalyzeTab({
                 <div className="h-[104px] w-[104px] shrink-0 rounded-2xl bg-line-strong" />
               )}
               <div className="flex min-w-0 flex-1 flex-col">
-                <p className="truncate text-[17px] font-black lg:text-lg">{post.media.caption || "Instagram post"}</p>
+                <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
                 <p className="mt-1 text-[13px] text-muted">
                   {shortDate(post.media.published_at)} · {analysis?.media_format ?? "Post"} · {analysis?.age_days ?? 0}{" "}
                   days
