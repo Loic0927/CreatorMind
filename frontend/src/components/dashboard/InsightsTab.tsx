@@ -347,12 +347,14 @@ function InsightsContent({
               type="button"
               key={item.label}
               onClick={() => onOpen(item.tracked_post_id)}
-              className={`flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-line p-3 text-left hover:bg-selected focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-primary ${index % 2 ? "border-l" : ""} ${index ? "sm:border-l" : ""} ${index >= 2 ? "border-t sm:border-t-0" : ""}`}
+              className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 border-line p-3 text-left hover:bg-selected focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-primary sm:gap-x-2.5 ${index % 2 ? "border-l" : ""} ${index ? "sm:border-l" : ""} ${index >= 2 ? "border-t sm:border-t-0" : ""}`}
             >
-              <span className="w-full text-[11px] font-bold uppercase tracking-wide text-muted">{item.label}</span>
-              <PostThumbnail url={item.thumbnail_url} className="h-9 w-8 rounded-md object-cover" />
+              <span className="w-full text-[10px] font-bold uppercase tracking-wide text-muted sm:text-[11px]">
+                {item.label}
+              </span>
+              <PostThumbnail url={item.thumbnail_url} className="h-12 w-11 rounded-md object-cover sm:h-9 sm:w-8" />
               <span className="min-w-0">
-                <span className="block break-words text-lg font-black leading-tight tabular-nums">
+                <span className="block break-words text-base/tight font-black tabular-nums sm:text-lg/tight">
                   {formatMetric(item.metric, item.value)}
                 </span>
                 <time dateTime={item.published_at} className="block text-xs text-muted">

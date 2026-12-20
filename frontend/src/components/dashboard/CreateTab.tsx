@@ -17,7 +17,7 @@ import {
 import { AiConsentDialog } from "@/components/dashboard/AiConsentDialog";
 import { errorMessage } from "@/lib/format";
 import { LoadingState } from "@/components/dashboard/LoadingState";
-import { ErrorBanner, PageTitle, Panel } from "@/components/dashboard/ui";
+import { ErrorBanner, Panel } from "@/components/dashboard/ui";
 import { UnifiedSelect } from "@/components/ui/UnifiedSelect";
 
 const goals = [
@@ -35,6 +35,7 @@ const allowedTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "vid
 const maxMediaBytes = 7 * 1024 * 1024;
 const textareaClass = "w-full rounded-2xl bg-field p-4 outline-none focus:ring-2 focus:ring-primary/30";
 type SelectedMedia = CaptionMedia & { name: string; preview: string; kind: "image" | "video" };
+type GeneratedPost = { caption: string; hashtags: string; media: SelectedMedia | null; platforms: SocialPlatform[] };
 type ImageMimeType = "image/jpeg" | "image/png" | "image/webp";
 
 function publishedPostUrl(publication: PublicationResult | null) {
@@ -75,6 +76,14 @@ function readVideoDuration(file: File) {
   });
 }
 
+function MediaPreview({ media, label, className }: { media: SelectedMedia; label: string; className: string }) {
+  return media.kind === "image" ? (
+    <img src={media.preview} alt={label} className={className} />
+  ) : (
+    <video src={media.preview} aria-label={label} controls playsInline preload="metadata" className={className} />
+  );
+}
+
 export function CreateTab({ session }: { session: Session }) {
   const [information, setInformation] = useState("");
   const [goal, setGoal] = useState(goals[0]);
@@ -83,7 +92,10 @@ export function CreateTab({ session }: { session: Session }) {
   const [useContext, setUseContext] = useState(true);
   const [hashtagCount, setHashtagCount] = useState(5);
   const [media, setMedia] = useState<SelectedMedia | null>(null);
-  const [result, setResult] = useState<{ caption: string; hashtags: string } | null>(null);
+  const [result, setResult] = useState<GeneratedPost | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [editingCopy, setEditingCopy] = useState(false);
+  const [readingMedia, setReadingMedia] = useState(false);
   const [capabilities, setCapabilities] = useState<PublishingCapability[]>([]);
   const [sharing, setSharing] = useState<SocialPlatform | null>(null);
   const [publication, setPublication] = useState<PublicationResult | null>(null);
@@ -91,11 +103,12 @@ export function CreateTab({ session }: { session: Session }) {
   const [consentDialogOpen, setConsentDialogOpen] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [error, setError] = useState("");
-  const resultRef = useRef<HTMLDivElement>(null);
+  const createRef = useRef<HTMLElement>(null);
+  const previewHeadingRef = useRef<HTMLHeadingElement>(null);
   const postLinkRef = useRef<HTMLAnchorElement>(null);
-  const shouldScrollToResult = useRef(false);
   const effectiveGoal = goal === "Other" ? customGoal.trim() : goal;
   const permalink = publishedPostUrl(publication);
+  const preview = showPreview ? result : null;
 
   useEffect(() => {
     getPublishingCapabilities(session)
@@ -104,62 +117,71 @@ export function CreateTab({ session }: { session: Session }) {
   }, [session]);
 
   useEffect(() => {
-    if (busy || !result || !shouldScrollToResult.current) return;
-    shouldScrollToResult.current = false;
+    if (busy || !showPreview) return;
     const frame = window.requestAnimationFrame(() => {
-      resultRef.current?.querySelector("section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      previewHeadingRef.current?.focus({ preventScroll: true });
+      createRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [busy, result]);
+  }, [busy, showPreview]);
 
   useEffect(() => {
     if (permalink) postLinkRef.current?.click();
   }, [permalink]);
 
   const chooseMedia = async (file?: File) => {
-    if (!file) return;
+    if (!file || busy || readingMedia) return;
     setError("");
-    setResult(null);
-    setPublication(null);
     if (!allowedTypes.includes(file.type)) return setError("Choose a JPG, PNG, WebP, MP4, WebM or MOV file.");
     if (file.size > maxMediaBytes) return setError("Choose a file smaller than 7 MB.");
-    const kind = file.type.startsWith("video/") ? "video" : "image";
-    const duration = kind === "video" ? await readVideoDuration(file) : undefined;
-    if (duration != null && duration > 60.05) return setError("Choose a video that is one minute or shorter.");
-    const preview = await readDataUrl(file);
-    const data = preview.split(",", 2)[1];
-    if (!data) return setError("Could not read this file.");
-    setMedia({
-      name: file.name,
-      preview,
-      kind,
-      data,
-      mime_type: file.type as CaptionMedia["mime_type"],
-      duration_seconds: duration,
-    });
+    setReadingMedia(true);
+    try {
+      const kind = file.type.startsWith("video/") ? "video" : "image";
+      const duration = kind === "video" ? await readVideoDuration(file) : undefined;
+      if (duration != null && duration > 60.05) return setError("Choose a video that is one minute or shorter.");
+      const mediaPreview = await readDataUrl(file);
+      const data = mediaPreview.split(",", 2)[1];
+      if (!data) return setError("Could not read this file.");
+      setMedia({
+        name: file.name,
+        preview: mediaPreview,
+        kind,
+        data,
+        mime_type: file.type as CaptionMedia["mime_type"],
+        duration_seconds: duration,
+      });
+    } catch (reason) {
+      setError(errorMessage(reason, "Could not read this file."));
+    } finally {
+      setReadingMedia(false);
+    }
   };
 
-  const generateWithConsent = async () => {
-    shouldScrollToResult.current = true;
+  const generate = async (consentGranted = false) => {
+    if (busy || readingMedia) return;
     setBusy(true);
     setError("");
-    setPublication(null);
     try {
-      setResult(
-        await caption(session, {
-          information,
-          goal: effectiveGoal,
-          platform: selected[0] ?? "Instagram",
-          platforms: selected,
-          use_account_context: useContext,
-          hashtag_count: hashtagCount,
-          media: media
-            ? { mime_type: media.mime_type, data: media.data, duration_seconds: media.duration_seconds }
-            : undefined,
-        }),
-      );
+      if (!consentGranted && !(await getAIProcessingConsent(session)).ai_processing_consented) {
+        setConsentDialogOpen(true);
+        return;
+      }
+      const generated = await caption(session, {
+        information,
+        goal: effectiveGoal,
+        platform: selected[0] ?? "Instagram",
+        platforms: selected,
+        use_account_context: useContext,
+        hashtag_count: hashtagCount,
+        media: media
+          ? { mime_type: media.mime_type, data: media.data, duration_seconds: media.duration_seconds }
+          : undefined,
+      });
+      setResult({ ...generated, media, platforms: selected });
+      setPublication(null);
+      setEditingCopy(false);
+      setShowPreview(true);
     } catch (reason) {
-      shouldScrollToResult.current = false;
       if (reason instanceof ApiError && reason.code === "consent_required") {
         setConsentDialogOpen(true);
         return;
@@ -170,26 +192,13 @@ export function CreateTab({ session }: { session: Session }) {
     }
   };
 
-  const generate = async () => {
-    setError("");
-    try {
-      if (!(await getAIProcessingConsent(session)).ai_processing_consented) {
-        setConsentDialogOpen(true);
-        return;
-      }
-      await generateWithConsent();
-    } catch (reason) {
-      setError(errorMessage(reason, "Could not check AI processing consent."));
-    }
-  };
-
   const acceptConsent = async () => {
     setSavingConsent(true);
     setError("");
     try {
       await grantAIProcessingConsent(session);
       setConsentDialogOpen(false);
-      await generateWithConsent();
+      await generate(true);
     } catch (reason) {
       setError(errorMessage(reason, "Could not save AI processing consent."));
     } finally {
@@ -198,16 +207,17 @@ export function CreateTab({ session }: { session: Session }) {
   };
 
   const share = async (platform: SocialPlatform) => {
-    if (sharing || busy || !result || !media || media.kind !== "image") return;
+    const postMedia = preview?.media;
+    if (sharing || busy || !preview || !postMedia || postMedia.kind !== "image" || shareBlocker(platform)) return;
     setSharing(platform);
     setError("");
     setPublication(null);
     try {
       const response = await publishPost(session, {
         platforms: [platform],
-        caption: result.caption,
-        hashtags: result.hashtags,
-        image: { mime_type: media.mime_type as ImageMimeType, data: media.data },
+        caption: preview.caption,
+        hashtags: preview.hashtags,
+        image: { mime_type: postMedia.mime_type as ImageMimeType, data: postMedia.data },
       });
       const outcome = response.results.find((item) => item.platform === platform);
       if (outcome) {
@@ -224,17 +234,136 @@ export function CreateTab({ session }: { session: Session }) {
 
   const shareBlocker = (platform: SocialPlatform) => {
     const capability = capabilities.find((item) => item.platform === platform);
-    if (media?.kind === "video") return "Direct sharing currently supports image posts.";
-    if (!media) return "Add an image before sharing.";
+    if (preview?.media?.kind === "video") return "Direct sharing currently supports image posts.";
+    if (!preview?.media) return "Add an image before sharing.";
     if (!capability?.available) return capability?.reason || `${platform} publishing is not connected yet.`;
     return null;
   };
 
+  const editInputs = () => {
+    setError("");
+    setEditingCopy(false);
+    setShowPreview(false);
+    window.requestAnimationFrame(() => {
+      createRef.current?.focus({ preventScroll: true });
+      createRef.current?.scrollIntoView({ block: "start" });
+    });
+  };
+
   return (
-    <>
-      <PageTitle className="mb-5 md:mb-7">Create post</PageTitle>
+    <section
+      ref={createRef}
+      aria-label="Create"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:scroll-mt-7"
+    >
       <ErrorBanner message={error} />
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      {preview ? (
+        <Panel>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <h1 ref={previewHeadingRef} tabIndex={-1} className="text-xl font-black focus:outline-none">
+              Post preview
+            </h1>
+            <button
+              type="button"
+              onClick={editInputs}
+              disabled={Boolean(sharing)}
+              className="min-h-10 text-sm font-bold text-primary-hover disabled:opacity-50"
+            >
+              Edit inputs
+            </button>
+          </div>
+          {preview.media && (
+            <div className="overflow-hidden rounded-2xl bg-field">
+              <MediaPreview
+                media={preview.media}
+                label={preview.media.kind === "video" ? "Post preview video" : "Post preview image"}
+                className="mx-auto block max-h-[65vh] max-w-full object-contain"
+              />
+            </div>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <h2 className="text-base font-black">Caption</h2>
+            <button
+              type="button"
+              onClick={() => setEditingCopy(!editingCopy)}
+              disabled={Boolean(sharing)}
+              className="min-h-10 text-sm font-bold text-primary-hover disabled:opacity-50"
+            >
+              {editingCopy ? "Done editing" : "Edit caption & hashtags"}
+            </button>
+          </div>
+          {editingCopy ? (
+            <div className="space-y-3">
+              <textarea
+                aria-label="Caption"
+                className={`min-h-36 ${textareaClass}`}
+                value={preview.caption}
+                disabled={Boolean(sharing)}
+                onChange={(event) => setResult({ ...preview, caption: event.target.value })}
+              />
+              <label className="block text-sm font-bold">
+                Hashtags
+                <textarea
+                  className={`mt-2 min-h-24 font-normal text-primary-hover ${textareaClass}`}
+                  value={preview.hashtags}
+                  disabled={Boolean(sharing)}
+                  onChange={(event) => setResult({ ...preview, hashtags: event.target.value })}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-2 text-sm/6 sm:text-base/7">
+              <p className="whitespace-pre-wrap break-words">{preview.caption}</p>
+              {preview.hashtags && (
+                <p className="whitespace-pre-wrap break-words text-primary-hover">{preview.hashtags}</p>
+              )}
+            </div>
+          )}
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">
+            {preview.platforms.map((platform) => {
+              const blocker = shareBlocker(platform);
+              return (
+                <button
+                  key={platform}
+                  type="button"
+                  disabled={Boolean(blocker) || Boolean(sharing)}
+                  title={blocker ?? undefined}
+                  onClick={() => void share(platform)}
+                  className="min-h-12 rounded-2xl bg-primary px-4 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:bg-selected disabled:text-muted"
+                >
+                  {sharing === platform ? "Sharing…" : `Share to ${platform}`}
+                </button>
+              );
+            })}
+          </div>
+          {publication ? (
+            <div role="status" className="mt-3 space-y-2 text-sm font-semibold">
+              <p
+                className={
+                  publication.status === "published"
+                    ? "text-green-700"
+                    : publication.status === "publishing"
+                      ? "text-ink"
+                      : "text-danger"
+                }
+              >
+                {publication.message}
+              </p>
+              {permalink ? (
+                <a
+                  ref={postLinkRef}
+                  href={permalink}
+                  rel="noreferrer"
+                  className="inline-block font-bold text-primary-hover underline"
+                >
+                  View post on {publication.platform}
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+        </Panel>
+      ) : (
         <Panel>
           <UnifiedSelect
             label="Social platforms"
@@ -246,11 +375,13 @@ export function CreateTab({ session }: { session: Session }) {
           />
 
           <label className="mt-5 block text-sm font-bold">Content</label>
-          <label className="mt-2 grid min-h-44 cursor-pointer place-items-center overflow-hidden rounded-2xl border border-dashed border-line-strong bg-field p-4 text-center text-sm font-bold text-selected-ink">
-            {media?.kind === "image" ? (
-              <img src={media.preview} alt="Selected content" className="max-h-72 w-full rounded-xl object-contain" />
-            ) : media?.kind === "video" ? (
-              <video src={media.preview} controls className="max-h-72 w-full rounded-xl" />
+          <label className="mt-2 grid min-h-44 cursor-pointer place-items-center overflow-hidden rounded-2xl border border-dashed border-line-strong bg-field p-4 text-center text-sm font-bold text-selected-ink focus-within:ring-2 focus-within:ring-primary/30 lg:min-h-52">
+            {media ? (
+              <MediaPreview
+                media={media}
+                label="Selected content"
+                className="max-h-72 w-full rounded-xl object-contain"
+              />
             ) : (
               <div>
                 <p>Choose an image or short video</p>
@@ -262,12 +393,14 @@ export function CreateTab({ session }: { session: Session }) {
             <input
               type="file"
               accept={allowedTypes.join(",")}
-              className="hidden"
-              onChange={(event) =>
-                void chooseMedia(event.target.files?.[0]).catch((reason) =>
-                  setError(errorMessage(reason, "Could not read this file.")),
-                )
-              }
+              className="sr-only"
+              aria-label="Choose an image or short video"
+              disabled={busy || readingMedia}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                void chooseMedia(file);
+              }}
             />
           </label>
           {media ? (
@@ -278,12 +411,9 @@ export function CreateTab({ session }: { session: Session }) {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  setMedia(null);
-                  setResult(null);
-                  setPublication(null);
-                }}
-                className="shrink-0 font-bold text-primary-hover"
+                onClick={() => setMedia(null)}
+                disabled={busy || readingMedia}
+                className="shrink-0 font-bold text-primary-hover disabled:opacity-50"
               >
                 Remove
               </button>
@@ -327,83 +457,34 @@ export function CreateTab({ session }: { session: Session }) {
             Use account context
           </label>
           <button
-            disabled={busy || Boolean(sharing) || (!information.trim() && !media) || !effectiveGoal || !selected.length}
+            disabled={busy || readingMedia || (!information.trim() && !media) || !effectiveGoal || !selected.length}
             onClick={() => void generate()}
             className="mt-5 w-full rounded-2xl bg-primary py-4 font-black text-white hover:bg-primary-hover disabled:opacity-50"
           >
             {busy ? "Creating…" : "Create caption"}
           </button>
+          {result && (
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setShowPreview(true);
+              }}
+              disabled={busy || readingMedia}
+              className="mt-2 min-h-10 w-full text-sm font-bold text-primary-hover disabled:opacity-50"
+            >
+              View last preview
+            </button>
+          )}
         </Panel>
-        {busy || sharing ? <LoadingState label={sharing ? `Publishing to ${sharing}` : "Creating your post"} /> : null}
-        <div ref={resultRef} className="contents">
-          {result ? (
-            <Panel>
-              <h2 className="text-xl font-black">Caption</h2>
-              <textarea
-                className={`mt-4 min-h-56 ${textareaClass}`}
-                value={result.caption}
-                onChange={(event) => setResult({ ...result, caption: event.target.value })}
-              />
-              <label className="mt-4 block text-sm font-bold">
-                Hashtags
-                <textarea
-                  className={`mt-2 min-h-24 font-normal text-primary-hover ${textareaClass}`}
-                  value={result.hashtags}
-                  onChange={(event) => setResult({ ...result, hashtags: event.target.value })}
-                />
-              </label>
-              <div className="mt-5 grid gap-2 sm:grid-cols-2">
-                {selected.map((platform) => {
-                  const blocker = shareBlocker(platform);
-                  return (
-                    <button
-                      key={platform}
-                      type="button"
-                      disabled={busy || Boolean(blocker) || Boolean(sharing)}
-                      title={blocker ?? undefined}
-                      onClick={() => void share(platform)}
-                      className="min-h-12 rounded-2xl bg-primary px-4 py-3 text-sm font-black text-white hover:bg-primary-hover disabled:bg-selected disabled:text-muted"
-                    >
-                      {sharing === platform ? "Sharing…" : `Share to ${platform}`}
-                    </button>
-                  );
-                })}
-              </div>
-              {publication ? (
-                <div role="status" className="mt-3 space-y-2 text-sm font-semibold">
-                  <p
-                    className={
-                      publication.status === "published"
-                        ? "text-green-700"
-                        : publication.status === "publishing"
-                          ? "text-ink"
-                          : "text-danger"
-                    }
-                  >
-                    {publication.message}
-                  </p>
-                  {permalink ? (
-                    <a
-                      ref={postLinkRef}
-                      href={permalink}
-                      rel="noreferrer"
-                      className="inline-block font-bold text-primary-hover underline"
-                    >
-                      View post on {publication.platform}
-                    </a>
-                  ) : null}
-                </div>
-              ) : null}
-            </Panel>
-          ) : null}
-        </div>
-      </div>
+      )}
+      {busy || sharing ? <LoadingState label={sharing ? `Publishing to ${sharing}` : "Creating your post"} /> : null}
       <AiConsentDialog
         open={consentDialogOpen}
         busy={savingConsent}
         onAccept={acceptConsent}
         onNotNow={() => setConsentDialogOpen(false)}
       />
-    </>
+    </section>
   );
 }

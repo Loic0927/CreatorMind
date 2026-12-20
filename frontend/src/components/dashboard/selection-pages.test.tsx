@@ -36,6 +36,7 @@ const { accountContext } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/postbridge", () => ({
+  ApiError: class ApiError extends Error {},
   getPublishingCapabilities: vi.fn().mockResolvedValue({ items: [] }),
   publishPost: vi.fn(),
   caption: vi.fn(),
@@ -155,9 +156,10 @@ describe("selection controls on active pages", () => {
     expect(connect).toHaveBeenCalledWith(session);
   });
 
-  it("keeps the surrounding page layout containers unchanged", async () => {
+  it("uses the dedicated content widths for Create, Insights, and Settings", async () => {
     const create = render(<CreateTab session={session} />);
-    const createLayout = create.container.querySelector(".grid.items-start.gap-6.lg\\:grid-cols-2")?.className;
+    const createLayout = screen.getByRole("region", { name: "Create" }).className;
+    expect(screen.queryByRole("heading", { name: "Create post" })).not.toBeInTheDocument();
     create.unmount();
     const settings = render(<SettingsTab session={session} onLogout={() => {}} />);
     const settingsLayout = settings.container.firstElementChild?.className;
@@ -167,14 +169,14 @@ describe("selection controls on active pages", () => {
     const insightsLayout = insights.container.firstElementChild?.className;
     expect({ createLayout, settingsLayout, insightsLayout }).toMatchInlineSnapshot(`
       {
-        "createLayout": "grid items-start gap-6 lg:grid-cols-2",
+        "createLayout": "mx-auto w-full max-w-4xl scroll-mt-20 focus:outline-none lg:scroll-mt-7",
         "insightsLayout": "mx-auto w-full max-w-[880px]",
         "settingsLayout": "mx-auto w-full lg:w-[80%]",
       }
     `);
   });
 
-  it("blocks the page while creating and scrolls to the caption result", async () => {
+  it("blocks the page while creating and replaces the form with the preview on success", async () => {
     let completeCaption: (value: { caption: string; hashtags: string }) => void = () => {};
     vi.mocked(caption).mockImplementationOnce(
       () =>
@@ -183,6 +185,9 @@ describe("selection controls on active pages", () => {
         }),
     );
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => {
+      scrollIntoView.mockRestore();
+    });
     const user = userEvent.setup();
 
     render(<CreateTab session={session} />);
@@ -200,7 +205,107 @@ describe("selection controls on active pages", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Creating your post" })).not.toBeInTheDocument());
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }));
     expect(document.body.style.overflow).toBe("");
-    scrollIntoView.mockRestore();
+    expect(screen.getByRole("heading", { name: "Post preview" })).toHaveFocus();
+    expect(screen.getByText("Generated caption")).toBeInTheDocument();
+    expect(screen.getByText("#creator")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create caption" })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Tell me about your post/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit inputs" }));
+    expect(screen.getByPlaceholderText(/Tell me about your post/i)).toHaveValue("A new post");
+    await user.click(screen.getByRole("button", { name: "View last preview" }));
+    expect(screen.getByText("Generated caption")).toBeInTheDocument();
+  });
+
+  it("shows the selected image above the copy and shares the edited preview", async () => {
+    vi.mocked(publishPost).mockResolvedValueOnce({
+      results: [{ platform: "Instagram", status: "failed", message: "Publication status" }],
+    });
+    const { user, share } = await prepareInstagramShare();
+    const image = screen.getByRole("img", { name: "Post preview image" });
+    expect(image).toHaveAttribute("src", "data:image/png;base64,aW1hZ2U=");
+    expect(
+      image.compareDocumentPosition(screen.getByText("Generated caption")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Choose an image or short video")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit caption & hashtags" }));
+    const captionInput = screen.getByRole("textbox", { name: "Caption" });
+    await user.clear(captionInput);
+    await user.type(captionInput, "Edited caption");
+    const hashtags = screen.getByRole("textbox", { name: "Hashtags" });
+    await user.clear(hashtags);
+    await user.type(hashtags, "#edited");
+    await user.click(screen.getByRole("button", { name: "Done editing" }));
+    expect(screen.getByText("Edited caption")).toBeInTheDocument();
+    expect(screen.getByText("#edited")).toBeInTheDocument();
+    await user.click(share);
+    expect(publishPost).toHaveBeenLastCalledWith(session, {
+      platforms: ["Instagram"],
+      caption: "Edited caption",
+      hashtags: "#edited",
+      image: { mime_type: "image/png", data: "aW1hZ2U=" },
+    });
+    await screen.findByText("Publication status");
+  });
+
+  it("carries a playable video into the preview with the generated copy", async () => {
+    vi.mocked(caption).mockResolvedValueOnce({ caption: "Video caption", hashtags: "#video" });
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:video-metadata";
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    const nativeSetSource = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src")?.set;
+    const setSource = vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(function (
+      this: HTMLMediaElement,
+      source: string,
+    ) {
+      nativeSetSource?.call(this, source);
+      if (source === "blob:video-metadata") {
+        Object.defineProperty(this, "duration", { value: 12 });
+        queueMicrotask(() => this.dispatchEvent(new Event("loadedmetadata")));
+      }
+    });
+    onTestFinished(() => {
+      setSource.mockRestore();
+    });
+    const user = userEvent.setup();
+    render(<CreateTab session={session} />);
+    await user.upload(
+      screen.getByLabelText("Choose an image or short video"),
+      new File(["video"], "post.mp4", { type: "video/mp4" }),
+    );
+    const submit = screen.getByRole("button", { name: "Create caption" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+    const video = await screen.findByLabelText("Post preview video");
+    expect(video).toHaveAttribute("src", "data:video/mp4;base64,dmlkZW8=");
+    expect(video).toHaveAttribute("controls");
+    expect(
+      video.compareDocumentPosition(screen.getByText("Video caption")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("#video")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Share to Instagram" })).toBeDisabled();
+    expect(caption).toHaveBeenLastCalledWith(
+      session,
+      expect.objectContaining({ media: { mime_type: "video/mp4", data: "dmlkZW8=", duration_seconds: 12 } }),
+    );
+  });
+
+  it("preserves the form when caption generation fails", async () => {
+    vi.mocked(caption).mockRejectedValueOnce(new Error("Could not generate this caption."));
+    const user = userEvent.setup();
+    render(<CreateTab session={session} />);
+    const information = screen.getByPlaceholderText(/Tell me about your post/i);
+    await user.type(information, "A brief to keep");
+    await user.click(screen.getByRole("button", { name: "Create caption" }));
+    expect(await screen.findByText("Could not generate this caption.")).toBeInTheDocument();
+    expect(information).toHaveValue("A brief to keep");
+    expect(screen.getByRole("button", { name: "Create caption" })).toBeEnabled();
+    expect(screen.queryByRole("heading", { name: "Post preview" })).not.toBeInTheDocument();
   });
 
   it("plays the PNG animation while sharing, then opens the published post in the same tab", async () => {

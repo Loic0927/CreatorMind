@@ -139,14 +139,17 @@ describe("AnalyzeTab", () => {
     expect(await screen.findByText("This comparison will appear after the summary is ready.")).toBeInTheDocument();
   });
 
-  it("shows structured summary and comparison cards with a verdict", async () => {
+  it.each([
+    ["conversation", "Conversation"],
+    ["share_driven", "Share-driven"],
+  ] as const)("shows the summary and comparison verdicts without a %s badge", async (postType, badge) => {
     const post = postWithUnavailableComparison(null, "lifetime", {
       comparable: true,
       comparable_count: 6,
       summary_status: "ready",
       summary_sections: {
         verdict: "Sharing was the clearest signal.",
-        post_type: "share_driven",
+        post_type: postType,
         insights: [
           {
             fact_id: "post_type",
@@ -193,13 +196,17 @@ describe("AnalyzeTab", () => {
       "Key insights",
       "Worked",
       "Improve",
-      "Share-driven",
+      "Sharing was the clearest signal.",
       "Audience comments",
       "The format may be easy to pass along.",
       "Saves were below the usual range.",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    expect(screen.queryByText(badge)).not.toBeInTheDocument();
+    const feedbackGrid = screen.getByText("Worked").parentElement?.parentElement;
+    expect(feedbackGrid).toHaveClass("grid-cols-1", "md:grid-cols-2");
+    expect(feedbackGrid).toContainElement(screen.getByText("Improve"));
   });
 
   it("opens a ready summary without comparison feedback without refreshing", async () => {
