@@ -127,8 +127,7 @@ it("links the shared summary to posts and sorts the Instagram table by header", 
   const rankHeader = table.getByRole("button", { name: "Rank" });
   expect(rankHeader).toHaveAttribute("title", "Rank by views among mature posts of the same format");
   expect(rows()[0]).toHaveTextContent("#2");
-  expect(rows()[1]).toHaveTextContent("Top reach");
-  expect(rows()[1]).toHaveTextContent("Top engagement");
+  expect(rows()[1]).not.toHaveTextContent("Top reach");
   expect(table.getByRole("columnheader", { name: "Date" })).toHaveAttribute("aria-sort", "descending");
   expect(within(rows()[0]).getByText("Dec 2").closest("td")).not.toHaveClass("font-black");
 
@@ -136,7 +135,7 @@ it("links the shared summary to posts and sorts the Instagram table by header", 
   expect(table.getByRole("columnheader", { name: /Rank/ })).toHaveAttribute("aria-sort", "ascending");
   expect(rows()[0]).toHaveTextContent("#1");
   await user.click(rankHeader);
-  expect(rows()[0]).toHaveTextContent("#2");
+  expect(rows()[0]).toHaveTextContent("#1"); // no toggle: always best-first
   await user.click(table.getByRole("button", { name: "Reach" }));
   expect(table.getByRole("columnheader", { name: "Reach" })).toHaveAttribute("aria-sort", "descending");
   expect(rows()[0]).toHaveTextContent("#1");
@@ -224,8 +223,7 @@ it("shows TikTok views ranks independently of row order and reloads them after r
   await user.click(screen.getByRole("button", { name: "Open outstanding post, Dec 7" }));
   expect(onOpen).toHaveBeenLastCalledWith("tiktok:recent");
   const rows = within(screen.getByRole("table", { name: "Posts" })).getAllByRole("row");
-  expect(rows[1]).toHaveTextContent("Top views");
-  expect(rows[2]).toHaveTextContent("Top engagement");
+  expect(rows[1]).not.toHaveTextContent("Top views");
 
   await user.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
 

@@ -56,14 +56,6 @@ const sortLabels: Record<SortKey, string> = {
   saves: "Saves",
   comments: "Comments",
 };
-const highlightChips: Record<string, string> = {
-  "Highest reach": "Top reach",
-  "Lowest reach": "Lowest reach",
-  "Highest views": "Top views",
-  "Lowest views": "Lowest views",
-  "Highest engagement": "Top engagement",
-  "Lowest engagement": "Lowest engagement",
-};
 const collapsedCount = 5;
 const staleMessage = "Couldn't update, showing earlier data";
 const reconnectMessage = "Reconnect Instagram to update.";
@@ -379,7 +371,6 @@ function InsightsContent({
       <InsightSection data={data} onOpen={onOpen} onConsent={onConsent} formatDate={formatDate} />
       <PostsTable
         posts={posts}
-        highlights={highlights}
         metrics={metrics}
         rankBasis={rankBasis}
         onOpen={onOpen}
@@ -431,26 +422,30 @@ function InsightSection({
         Insight
       </h2>
       {insight ? (
-        <div className="mt-3 grid gap-4 md:grid-cols-3">
-          <div className="border-t-2 border-sky px-2 py-3">
+        <div className="mt-3 grid items-start gap-5 md:grid-cols-3 md:gap-6">
+          <div className="border-t-2 border-sky pt-3">
             <h3 className="text-base font-black">What worked</h3>
-            <p className="mt-2 text-xs font-bold">Outstanding post</p>
-            {insight.selection_basis && (
-              <p className="mt-0.5 text-xs leading-snug text-muted">{insight.selection_basis}</p>
-            )}
-            <div className="mt-2">{thumbnail(insight.best_post, "Open outstanding post")}</div>
+            <div className="mt-3 flex items-start gap-3">
+              {thumbnail(insight.best_post, "Open outstanding post")}
+              <div className="min-w-0">
+                <p className="text-xs font-bold">Outstanding post</p>
+                {insight.selection_basis && (
+                  <p className="mt-0.5 text-xs leading-snug text-muted">{insight.selection_basis}</p>
+                )}
+              </div>
+            </div>
             <InsightBullets entries={insight.strengths} />
           </div>
-          <div className="border-t-2 border-line-strong px-2 py-3">
+          <div className="border-t-2 border-line-strong pt-3">
             <h3 className="text-base font-black">Needs improvement</h3>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
               {insight.weakest_posts.map((post, index) => thumbnail(post, `Open weaker post ${index + 1}`))}
             </div>
             <InsightBullets entries={insight.weaknesses} />
           </div>
-          <div className="border-t-2 border-primary bg-selected px-3 py-3">
+          <div className="rounded-xl border-t-2 border-primary bg-selected px-4 py-3">
             <h3 className="text-base font-black text-selected-ink">Next post recipe</h3>
-            <InsightBullets entries={insight.next_post_plan} />
+            <InsightBullets entries={insight.next_post_plan} numbered />
           </div>
         </div>
       ) : status === "pending" ? (
@@ -473,9 +468,10 @@ function InsightSection({
   );
 }
 
-function InsightBullets({ entries }: { entries: string[] }) {
+function InsightBullets({ entries, numbered = false }: { entries: string[]; numbered?: boolean }) {
+  const List = numbered ? "ol" : "ul";
   return (
-    <ul className="mt-2 list-disc space-y-1.5 pl-4 text-sm leading-snug">
+    <List className={`mt-3 space-y-2 pl-4 text-sm leading-snug ${numbered ? "list-decimal" : "list-disc"}`}>
       {entries.slice(0, 2).map((entry, index) => (
         <li key={index}>
           {entry.split(/(\d+(?:,\d{3})*(?:\.\d+)?%?)/g).map((part, partIndex) =>
@@ -489,20 +485,18 @@ function InsightBullets({ entries }: { entries: string[] }) {
           )}
         </li>
       ))}
-    </ul>
+    </List>
   );
 }
 
 function PostsTable({
   posts,
-  highlights,
   metrics,
   rankBasis,
   onOpen,
   formatDate,
 }: {
   posts: Post[];
-  highlights: Highlight[];
   metrics: MetricColumn[];
   rankBasis: string;
   onOpen: (id: string) => void;
@@ -513,18 +507,9 @@ function PostsTable({
     direction: "descending",
   });
   const [showAll, setShowAll] = useState(false);
-  const sortBy = (key: SortKey, toggle = false) => {
-    setSorting((current) => ({
-      key,
-      direction:
-        toggle && current.key === key
-          ? current.direction === "ascending"
-            ? "descending"
-            : "ascending"
-          : key === "rank"
-            ? "ascending"
-            : "descending",
-    }));
+  // Always best-first: rank 1 first, newest first, highest metric first.
+  const sortBy = (key: SortKey) => {
+    setSorting({ key, direction: key === "rank" ? "ascending" : "descending" });
   };
   const sortValue = (post: Post) => {
     if (sorting.key === "rank") return post.rank;
@@ -544,20 +529,26 @@ function PostsTable({
   const visible = showAll ? sorted : sorted.slice(0, collapsedCount);
   const rankStyle = sorting.key === "rank" ? "text-ink" : "text-muted";
 
+  // On small screens only the column chosen in the Sort menu is shown.
+  const mobile = (key: SortKey) => (sorting.key === key ? "" : "hidden sm:table-cell");
+
   const sortHeader = (key: SortKey, label: string, className = "", title?: string) => {
     const active = sorting.key === key;
     return (
-      <th key={key} scope="col" aria-sort={active ? sorting.direction : undefined} className={className}>
+      <th
+        key={key}
+        scope="col"
+        aria-sort={active ? sorting.direction : undefined}
+        className={`${className} ${mobile(key)}`}
+      >
         <button
           type="button"
           title={title}
-          onClick={() => sortBy(key, true)}
-          className={`inline-flex min-h-10 items-center gap-1 whitespace-nowrap hover:text-primary-hover ${active ? "font-bold text-primary-hover" : "font-medium"}`}
+          onClick={() => sortBy(key)}
+          className={`inline-flex min-h-10 items-center whitespace-nowrap hover:text-primary-hover ${active ? "font-bold text-primary-hover" : "font-medium"}`}
         >
-          <span>{label}</span>
-          <span aria-hidden="true">{active ? (sorting.direction === "ascending" ? "↑" : "↓") : "↕"}</span>
+          {label}
         </button>
-        {key === "rank" && <span className="-mt-1 block pb-2 text-[10px] font-normal">by views</span>}
       </th>
     );
   };
@@ -585,15 +576,15 @@ function PostsTable({
       <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable posts table">
         <table
           aria-labelledby="insights-posts-title"
-          className="w-full min-w-[660px] border-collapse text-left text-sm"
+          className="w-full border-collapse text-left text-sm sm:min-w-[660px]"
         >
           <thead className="border-b border-line text-xs text-muted">
             <tr>
-              {sortHeader("rank", "Rank", `pl-2 pr-3 ${rankStyle}`, rankBasis)}
-              <th scope="col" className="w-[166px] px-2 font-medium">
+              {sortHeader("rank", "Rank", `pl-1 pr-2 ${rankStyle}`, rankBasis)}
+              <th scope="col" className="w-[150px] pl-1 pr-2 text-left font-medium">
                 Post
               </th>
-              {sortHeader("newest", "Date", "px-2")}
+              {sortHeader("newest", "Date", "px-2 text-right sm:text-left")}
               {metrics.map((key) =>
                 sortHeader(
                   key,
@@ -607,11 +598,12 @@ function PostsTable({
           <tbody className="divide-y divide-line">
             {visible.map((post) => {
               const date = formatDate(post.published_at);
-              const chips = highlights.filter((item) => item.tracked_post_id === post.id);
               return (
                 <tr key={post.id} className="cursor-pointer hover:bg-subtle" onClick={() => onOpen(post.id)}>
-                  <td className={`pl-2 pr-3 tabular-nums ${rankStyle}`}>{post.rank == null ? "–" : `#${post.rank}`}</td>
-                  <td className="px-2 py-2.5">
+                  <td className={`pl-1 pr-2 tabular-nums ${rankStyle} ${mobile("rank")}`}>
+                    {post.rank == null ? "–" : `#${post.rank}`}
+                  </td>
+                  <td className="py-2.5 pl-1 pr-2">
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -627,38 +619,26 @@ function PostsTable({
                           className="h-[72px] w-[72px] rounded-lg object-cover sm:h-20 sm:w-20"
                         />
                       </button>
-                      {chips.length > 0 && (
-                        <ul aria-label="Highlights" className="flex flex-col items-start gap-1">
-                          {chips.map(({ label }) => (
-                            <li
-                              key={label}
-                              className="whitespace-nowrap rounded-full bg-selected px-1.5 py-0.5 text-[10px] font-semibold text-selected-ink"
-                            >
-                              {highlightChips[label]}
-                            </li>
-                          ))}
-                        </ul>
+                      {post.refresh && (
+                        <button
+                          type="button"
+                          className="min-h-9 whitespace-nowrap rounded-lg px-1 text-xs font-semibold text-primary-hover disabled:opacity-50"
+                          disabled={post.refresh.disabled}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            post.refresh?.run();
+                          }}
+                        >
+                          {post.refresh.label}
+                        </button>
                       )}
                     </div>
-                    {post.refresh && (
-                      <button
-                        type="button"
-                        className="mt-1 min-h-7 text-xs font-semibold text-primary-hover disabled:opacity-50"
-                        disabled={post.refresh.disabled}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          post.refresh?.run();
-                        }}
-                      >
-                        {post.refresh.label}
-                      </button>
-                    )}
                   </td>
-                  <td className="whitespace-nowrap px-2 tabular-nums">
+                  <td className={`whitespace-nowrap px-2 text-right tabular-nums sm:text-left ${mobile("newest")}`}>
                     <time dateTime={post.published_at}>{date}</time>
                   </td>
                   {metrics.map((key) => (
-                    <td key={key} className="whitespace-nowrap px-2 text-right tabular-nums">
+                    <td key={key} className={`whitespace-nowrap px-2 text-right tabular-nums ${mobile(key)}`}>
                       {formatMetric(key, post.metrics[key])}
                     </td>
                   ))}
