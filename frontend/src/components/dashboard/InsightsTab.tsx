@@ -1,15 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { InsightFields, InsightPost, TikTokTrackedList } from "@/lib/postbridge";
-import {
+import { useCallback, useEffect, useState } from "react";
+import type {
   AccountInsights,
-  ApiError,
-  MetricKey,
+  InsightFields,
+  InsightPost,
   PerformancePost,
   Session,
-  TikTokMetricKey,
-  TikTokTrackedPost,
+  TikTokTrackedList,
+} from "@/lib/postbridge";
+import {
+  ApiError,
   getAccountInsights,
   getTikTokTrackedPosts,
   grantAIProcessingConsent,
@@ -17,41 +18,94 @@ import {
   refreshTikTokTrackedPost,
 } from "@/lib/postbridge";
 import { AiConsentDialog } from "@/components/dashboard/AiConsentDialog";
-import { errorMessage, formatMetric, formatNumber, formatRate, metricLabel } from "@/lib/format";
 import { LoadingState } from "@/components/dashboard/LoadingState";
 import { DashboardPlatform, PlatformNavigator } from "@/components/dashboard/PlatformNavigator";
 import { Card } from "@/components/dashboard/ui";
 import { UnifiedSelect } from "@/components/ui/UnifiedSelect";
+import { errorMessage, formatMetric, formatNumber } from "@/lib/format";
 
-type SortKey = MetricKey | "newest";
-const sortKeys: SortKey[] = ["newest", "views", "reach", "engagement_rate", "shares", "saves", "comments"];
-const sortLabel: Record<SortKey, string> = { ...metricLabel, newest: "Newest" } as Record<SortKey, string>;
-const sortOptions = sortKeys.map((value) => ({ value, label: sortLabel[value] }));
-const columns: Array<{ key: SortKey; label: string }> = [
-  { key: "views", label: "Views" },
-  { key: "reach", label: "Reach" },
-  { key: "engagement_rate", label: "Eng." },
-  { key: "shares", label: "Shares" },
-  { key: "saves", label: "Saves" },
-  { key: "comments", label: "Comments" },
-  { key: "newest", label: "Date" },
-];
-const desktopGrid = "grid-cols-[44px_150px_repeat(6,minmax(52px,1fr))_72px]";
+type MetricColumn = "views" | "reach" | "likes" | "engagement_rate" | "shares" | "saves" | "comments";
+type SortKey = MetricColumn | "rank" | "newest";
+type Post = {
+  id: string;
+  thumbnail_url?: string | null;
+  published_at: string;
+  rank?: number | null;
+  metrics: Partial<Record<MetricColumn, number | null | undefined>>;
+  refresh?: { label: string; disabled: boolean; run: () => void };
+};
+type Highlight = {
+  label: string;
+  tracked_post_id: string;
+  thumbnail_url?: string | null;
+  published_at: string;
+  metric: MetricColumn;
+  value: number | null | undefined;
+};
+
+const instagramMetrics: MetricColumn[] = ["views", "reach", "engagement_rate", "shares", "saves", "comments"];
+const tiktokMetrics: MetricColumn[] = ["views", "likes", "engagement_rate", "shares", "comments"];
+const sortLabels: Record<SortKey, string> = {
+  rank: "Rank",
+  newest: "Newest",
+  views: "Views",
+  reach: "Reach",
+  likes: "Likes",
+  engagement_rate: "Engagement",
+  shares: "Shares",
+  saves: "Saves",
+  comments: "Comments",
+};
+const highlightChips: Record<string, string> = {
+  "Highest reach": "Top reach",
+  "Lowest reach": "Lowest reach",
+  "Highest views": "Top views",
+  "Lowest views": "Lowest views",
+  "Highest engagement": "Top engagement",
+  "Lowest engagement": "Lowest engagement",
+};
 const collapsedCount = 5;
 const staleMessage = "Couldn't update, showing earlier data";
 const reconnectMessage = "Reconnect Instagram to update.";
-const shortDate = (value: string) => new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const cellValue = (post: PerformancePost, key: SortKey) =>
-  key === "newest" ? shortDate(post.published_at) : formatMetric(key, post.metrics[key]);
+const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const dateWithYearFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (trackedId: string) => void }) {
-  const [data, setData] = useState<AccountInsights | null>(null);
   const [platform, setPlatform] = useState<DashboardPlatform>("Instagram");
-  const [sort, setSort] = useState<SortKey>("newest");
-  const [showAll, setShowAll] = useState(false);
+  return (
+    <section className="mx-auto w-full max-w-[880px]">
+      <PlatformNavigator value={platform} onChange={setPlatform} className="mb-5 md:mb-7" />
+      {platform === "Instagram" ? (
+        <InstagramInsights session={session} onOpen={onOpen} />
+      ) : (
+        <TikTokInsights session={session} onOpen={(id) => onOpen(`tiktok:${id}`)} />
+      )}
+    </section>
+  );
+}
+
+function useInsightPolling(status: InsightFields["insight_status"], load: () => Promise<void>) {
+  useEffect(() => {
+    if (status !== "pending") return;
+    const timer = window.setInterval(() => void load(), 4000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
+  }, [status, load]);
+}
+
+function InstagramInsights({ session, onOpen }: { session: Session; onOpen: (id: string) => void }) {
+  const [data, setData] = useState<AccountInsights | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [cooldowns, setCooldowns] = useState<Set<string>>(new Set());
-  const [consentDialogOpen, setConsentDialogOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
   const [error, setError] = useState("");
 
@@ -60,7 +114,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
       setData(await getAccountInsights(session));
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === "consent_required") {
-        setConsentDialogOpen(true);
+        setConsentOpen(true);
         setError("");
         return;
       }
@@ -71,25 +125,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (platform !== "Instagram" || data?.insight_status !== "pending") return;
-    const timer = window.setInterval(() => void load(), 4000);
-    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(stop);
-    };
-  }, [data?.insight_status, load, platform]);
-
-  const posts = useMemo(() => {
-    const sorted = [...(data?.performance_posts ?? [])].sort((a, b) =>
-      sort === "newest"
-        ? new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
-        : (b.metrics[sort] ?? -1) - (a.metrics[sort] ?? -1),
-    );
-    return showAll ? sorted : sorted.slice(0, collapsedCount);
-  }, [data, showAll, sort]);
+  useInsightPolling(data?.insight_status, load);
 
   const refresh = async (post: PerformancePost) => {
     const id = post.tracked_post_id;
@@ -99,15 +135,13 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
     try {
       await refreshTrackedPost(session, id);
       setCooldowns((current) => new Set(current).add(id));
-      window.setTimeout(
-        () =>
-          setCooldowns((current) => {
-            const next = new Set(current);
-            next.delete(id);
-            return next;
-          }),
-        60_000,
-      );
+      window.setTimeout(() => {
+        setCooldowns((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }, 60_000);
       await load();
     } catch (reason) {
       setError(errorMessage(reason, "").toLowerCase().includes("reconnect") ? reconnectMessage : staleMessage);
@@ -121,7 +155,7 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
     setError("");
     try {
       await grantAIProcessingConsent(session);
-      setConsentDialogOpen(false);
+      setConsentOpen(false);
       await load();
     } catch (reason) {
       setError(errorMessage(reason, "Could not save AI processing consent."));
@@ -137,308 +171,75 @@ export function InsightsTab({ session, onOpen }: { session: Session; onOpen: (tr
       : data?.sync_status === "reconnect_required"
         ? reconnectMessage
         : "");
-
-  if (platform === "TikTok") {
-    return <TikTokInsights session={session} onOpen={onOpen} onPlatformChange={setPlatform} />;
-  }
+  const posts = data?.performance_posts.map((post): Post => {
+    const id = post.tracked_post_id;
+    return {
+      ...post,
+      id,
+      refresh: post.needs_refresh
+        ? {
+            label: refreshing === id ? "Refreshing…" : cooldowns.has(id) ? "Refreshed" : "Refresh",
+            disabled: refreshing !== null || cooldowns.has(id),
+            run: () => void refresh(post),
+          }
+        : undefined,
+    };
+  });
 
   return (
-    <section className="mx-auto w-full max-w-[880px]">
-      <PlatformNavigator value={platform} onChange={setPlatform} className="mb-5 md:mb-7" />
-      {notice ? <p className="mb-3 text-sm text-muted">{notice}</p> : null}
-      {!data ? (
-        <LoadingState label="Preparing your insights" />
+    <>
+      {notice && <p className="mb-3 text-sm text-muted">{notice}</p>}
+      {data && posts ? (
+        <InsightsContent
+          data={data}
+          highlights={data.highlights}
+          posts={posts}
+          metrics={instagramMetrics}
+          rankBasis="Rank by views among mature posts of the same format"
+          onOpen={onOpen}
+          onConsent={() => setConsentOpen(true)}
+        />
       ) : (
-        <div className="space-y-4">
-          {data.highlights.length === 4 ? (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {data.highlights.map((item) => (
-                <button key={item.label} onClick={() => onOpen(item.tracked_post_id)} className="h-full text-left">
-                  <Card compact className="h-full">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">{item.label}</p>
-                    <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
-                      {item.thumbnail_url ? (
-                        <img
-                          src={item.thumbnail_url}
-                          alt=""
-                          className="h-14 w-10 shrink-0 rounded-lg object-cover object-center sm:w-14 sm:rounded-xl"
-                        />
-                      ) : (
-                        <div className="h-14 w-10 shrink-0 rounded-lg bg-line-strong sm:w-14 sm:rounded-xl" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-[20px] font-black leading-none sm:text-[22px]">
-                          {item.metric === "engagement_rate" ? formatRate(item.value) : formatNumber(item.value)}
-                        </p>
-                        <p className="mt-2 whitespace-nowrap text-[12px] text-muted sm:text-[13px]">
-                          {shortDate(item.published_at)}
-                        </p>
-                      </div>
-                    </div>
-                  </Card>
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          <InsightCard data={data} onOpen={onOpen} onConsent={() => setConsentDialogOpen(true)} />
-
-          <Card>
-            <div className="mb-3 flex items-center gap-3">
-              <h2 className="text-xl font-black">Posts</h2>
-              <div className="ml-auto w-[150px]">
-                <UnifiedSelect
-                  label="Sort"
-                  title="Sort posts"
-                  options={sortOptions}
-                  value={sort}
-                  onChange={(next) => setSort(next as SortKey)}
-                  compact
-                />
-              </div>
-            </div>
-            <div
-              className={`hidden ${desktopGrid} items-center gap-3 border-b border-line pb-3 text-[11px] uppercase tracking-[.06em] text-muted lg:grid`}
-            >
-              <span className="font-normal">Rank</span>
-              <span className="font-normal">Post</span>
-              {columns.map((column) => (
-                <span key={column.key} className={sort === column.key ? "font-black" : "font-normal"}>
-                  {column.label}
-                </span>
-              ))}
-            </div>
-            {posts.map((post) => (
-              <PostRow
-                key={post.tracked_post_id}
-                post={post}
-                sort={sort}
-                refreshing={refreshing === post.tracked_post_id}
-                cooldown={cooldowns.has(post.tracked_post_id)}
-                onOpen={() => onOpen(post.tracked_post_id)}
-                onRefresh={() => void refresh(post)}
-              />
-            ))}
-            {data.performance_posts.length > collapsedCount && !showAll ? (
-              <button
-                onClick={() => setShowAll(true)}
-                className="min-h-11 pt-4 text-left text-[15px] font-black text-primary"
-              >
-                Show all {data.performance_posts.length}
-              </button>
-            ) : null}
-          </Card>
-        </div>
+        <LoadingState label="Preparing your insights" />
       )}
       <AiConsentDialog
-        open={consentDialogOpen}
+        open={consentOpen}
         busy={savingConsent}
         onAccept={acceptConsent}
-        onNotNow={() => setConsentDialogOpen(false)}
+        onNotNow={() => setConsentOpen(false)}
       />
-    </section>
+    </>
   );
 }
 
-function InsightCard({
-  data,
-  onOpen,
-  onConsent,
-}: {
-  data: InsightFields;
-  onOpen: (id: string) => void;
-  onConsent: () => void;
-}) {
-  const { insight, next_post_suggestion: legacy } = data;
-  const status = data.insight_status ?? data.next_post_suggestion_status;
-  if (!insight && !legacy && status !== "pending" && status !== "consent_required") return null;
-  const thumbnail = (post: InsightPost, label: string, size: string) => (
-    <button
-      key={post.tracked_post_id}
-      type="button"
-      onClick={() => onOpen(post.tracked_post_id)}
-      aria-label={label}
-      className={`${size} shrink-0 overflow-hidden rounded-xl bg-line-strong`}
-    >
-      {post.thumbnail_url && <img src={post.thumbnail_url} alt="" className="h-full w-full object-cover" />}
-    </button>
-  );
-  const bullets = (title: string, entries: string[], thumbnails?: React.ReactNode) => (
-    <div>
-      <h3 className="text-sm font-black">{title}</h3>
-      {thumbnails}
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] leading-5">
-        {entries.map((entry, index) => (
-          <li key={index}>{entry}</li>
-        ))}
-      </ul>
-    </div>
-  );
-  return (
-    <Card>
-      <h2 className="text-xl font-black">Insight</h2>
-      {insight ? (
-        <div className="mt-4 space-y-4">
-          {bullets(
-            "Outstanding post",
-            insight.strengths,
-            <div className="mt-2 flex gap-2">
-              {thumbnail(insight.best_post, "Open best post", "h-[72px] w-[72px]")}
-            </div>,
-          )}
-          {bullets(
-            "Need improvement",
-            insight.weaknesses,
-            <div className="mt-2 flex gap-2">
-              {insight.weakest_posts.map((post, index) =>
-                thumbnail(post, `Open weaker post ${index + 1}`, "h-[72px] w-[72px]"),
-              )}
-            </div>,
-          )}
-          {bullets("Next post recipe", insight.next_post_plan)}
-        </div>
-      ) : legacy ? (
-        <p className="mt-3 text-[15px] leading-5">{legacy}</p>
-      ) : status === "pending" ? (
-        <p className="mt-3 text-[15px] leading-5 text-muted">Your insight is being prepared.</p>
-      ) : (
-        <>
-          <p className="mt-3 text-[15px] leading-5 text-muted">AI processing consent is required for insights.</p>
-          <button
-            type="button"
-            onClick={onConsent}
-            className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover"
-          >
-            Review AI data use
-          </button>
-        </>
-      )}
-    </Card>
-  );
-}
-
-type TikTokSortKey = TikTokMetricKey | "newest";
-const tikTokSortKeys: TikTokSortKey[] = ["newest", "views", "likes", "engagement_rate", "shares", "comments"];
-const tikTokSortLabels: Record<TikTokSortKey, string> = {
-  newest: "Newest",
-  views: "Views",
-  likes: "Likes",
-  engagement_rate: "Engagement",
-  shares: "Shares",
-  comments: "Comments",
-};
-const tikTokSortOptions = tikTokSortKeys.map((value) => ({ value, label: tikTokSortLabels[value] }));
-const tikTokColumns: Array<{ key: TikTokSortKey; label: string }> = [
-  { key: "views", label: "Views" },
-  { key: "likes", label: "Likes" },
-  { key: "engagement_rate", label: "Eng." },
-  { key: "shares", label: "Shares" },
-  { key: "comments", label: "Comments" },
-  { key: "newest", label: "Date" },
-];
-const tikTokDesktopGrid = "grid-cols-[44px_150px_repeat(5,minmax(52px,1fr))_72px]";
-const tikTokMetricValue = (post: TikTokTrackedPost, key: TikTokSortKey) => {
-  if (key === "newest") return shortDate(post.published_at ?? post.created_at);
-  if (key === "engagement_rate") return formatRate(post.engagement_rate);
-  return formatNumber(post[key]);
-};
-
-function TikTokInsights({
-  session,
-  onOpen,
-  onPlatformChange,
-}: {
-  session: Session;
-  onOpen: (trackedId: string) => void;
-  onPlatformChange: (platform: DashboardPlatform) => void;
-}) {
-  const [data, setData] = useState<TikTokTrackedList>({ items: [] });
-  const { items } = data;
+function TikTokInsights({ session, onOpen }: { session: Session; onOpen: (id: string) => void }) {
+  const [data, setData] = useState<TikTokTrackedList | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
-  const [sort, setSort] = useState<TikTokSortKey>("newest");
-  const [showAll, setShowAll] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  const load = useCallback(
-    async (showLoading = true) => {
-      if (showLoading) setLoading(true);
-      try {
-        setData(await getTikTokTrackedPosts(session));
-        setError("");
-      } catch (reason) {
-        setError(errorMessage(reason, "Couldn't load TikTok insights."));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [session],
-  );
+  const load = useCallback(async () => {
+    try {
+      setData(await getTikTokTrackedPosts(session));
+      setError("");
+    } catch (reason) {
+      setError(errorMessage(reason, "Couldn't load TikTok insights."));
+      setData((current) => current ?? { items: [] });
+    }
+  }, [session]);
 
   useEffect(() => {
     void load();
   }, [load]);
+  useInsightPolling(data?.insight_status, load);
 
-  useEffect(() => {
-    if (data.insight_status !== "pending") return;
-    const timer = window.setInterval(() => void load(false), 4000);
-    const stop = window.setTimeout(() => window.clearInterval(timer), 60000);
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(stop);
-    };
-  }, [data.insight_status, load]);
-
-  const sorted = useMemo(() => {
-    const next = [...items].sort((left, right) => {
-      if (sort === "newest") {
-        return (
-          new Date(right.published_at ?? right.created_at).getTime() -
-          new Date(left.published_at ?? left.created_at).getTime()
-        );
-      }
-      return (right[sort] ?? -1) - (left[sort] ?? -1);
-    });
-    return showAll ? next : next.slice(0, collapsedCount);
-  }, [items, showAll, sort]);
-
-  const highlights = useMemo(() => {
-    const views = items.filter((item) => item.views != null);
-    const engagement = items.filter((item) => item.engagement_rate != null);
-    if (!views.length || !engagement.length) return [];
-    return [
-      {
-        label: "Highest views",
-        post: views.reduce((a, b) => ((a.views ?? 0) >= (b.views ?? 0) ? a : b)),
-        metric: "views" as const,
-      },
-      {
-        label: "Lowest views",
-        post: views.reduce((a, b) => ((a.views ?? 0) <= (b.views ?? 0) ? a : b)),
-        metric: "views" as const,
-      },
-      {
-        label: "Highest engagement",
-        post: engagement.reduce((a, b) => ((a.engagement_rate ?? 0) >= (b.engagement_rate ?? 0) ? a : b)),
-        metric: "engagement_rate" as const,
-      },
-      {
-        label: "Lowest engagement",
-        post: engagement.reduce((a, b) => ((a.engagement_rate ?? 0) <= (b.engagement_rate ?? 0) ? a : b)),
-        metric: "engagement_rate" as const,
-      },
-    ];
-  }, [items]);
-
-  const refresh = async (post: TikTokTrackedPost) => {
+  const refresh = async (id: string) => {
     if (refreshing) return;
-    setRefreshing(post.id);
+    setRefreshing(id);
     try {
-      await refreshTikTokTrackedPost(session, post.id);
-      setData(await getTikTokTrackedPosts(session));
-      setError("");
+      await refreshTikTokTrackedPost(session, id);
+      await load();
     } catch (reason) {
       setError(errorMessage(reason, "Couldn't refresh TikTok metrics."));
     } finally {
@@ -459,241 +260,423 @@ function TikTokInsights({
     }
   };
 
+  const posts = data?.items.map((post): Post => ({
+    ...post,
+    published_at: post.published_at ?? post.created_at,
+    metrics: {
+      views: post.views,
+      likes: post.likes,
+      engagement_rate: post.engagement_rate,
+      shares: post.shares,
+      comments: post.comments,
+    },
+    refresh: {
+      label: refreshing === post.id ? "Refreshing…" : "Refresh",
+      disabled: refreshing !== null,
+      run: () => void refresh(post.id),
+    },
+  }));
+
   return (
-    <section className="mx-auto w-full max-w-[880px]">
-      <PlatformNavigator value="TikTok" onChange={onPlatformChange} className="mb-5 md:mb-7" />
-      {error ? <p className="mb-3 text-sm text-muted">{error}</p> : null}
-      {loading ? (
-        <LoadingState label="Preparing your TikTok insights" />
+    <>
+      {error && <p className="mb-3 text-sm text-muted">{error}</p>}
+      {data && posts ? (
+        <InsightsContent
+          data={data}
+          highlights={tiktokHighlights(posts)}
+          posts={posts}
+          metrics={tiktokMetrics}
+          rankBasis="Rank by views among mature videos"
+          onOpen={onOpen}
+          onConsent={() => setConsentOpen(true)}
+        />
       ) : (
-        <div className="space-y-4">
-          {highlights.length === 4 ? (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {highlights.map(({ label, post, metric }) => (
-                <button key={label} onClick={() => onOpen(`tiktok:${post.id}`)} className="h-full text-left">
-                  <Card compact className="h-full">
-                    <p className="text-[11px] font-black uppercase tracking-[.06em] text-muted">{label}</p>
-                    <div className="mt-3 grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 sm:grid-cols-[56px_minmax(0,1fr)]">
-                      {post.thumbnail_url ? (
-                        <img src={post.thumbnail_url} alt="" className="h-14 w-10 rounded-lg object-cover sm:w-14" />
-                      ) : (
-                        <div className="h-14 w-10 rounded-lg bg-line-strong sm:w-14" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-[20px] font-black leading-none sm:text-[22px]">
-                          {metric === "engagement_rate" ? formatRate(post.engagement_rate) : formatNumber(post.views)}
-                        </p>
-                        <p className="mt-2 whitespace-nowrap text-[12px] text-muted">
-                          {shortDate(post.published_at ?? post.created_at)}
-                        </p>
-                      </div>
-                    </div>
-                  </Card>
-                </button>
-              ))}
-            </div>
-          ) : null}
+        <LoadingState label="Preparing your TikTok insights" />
+      )}
+      <AiConsentDialog
+        open={consentOpen}
+        busy={savingConsent}
+        onAccept={acceptConsent}
+        onNotNow={() => setConsentOpen(false)}
+      />
+    </>
+  );
+}
 
-          <InsightCard data={data} onOpen={(id) => onOpen(`tiktok:${id}`)} onConsent={() => setConsentOpen(true)} />
-          <AiConsentDialog
-            open={consentOpen}
-            busy={savingConsent}
-            onAccept={acceptConsent}
-            onNotNow={() => setConsentOpen(false)}
-          />
+function tiktokHighlights(posts: Post[]): Highlight[] {
+  const extremes = (metric: MetricColumn, label: string): Highlight[] => {
+    const eligible = posts.flatMap((post) => {
+      const value = post.metrics[metric];
+      return value == null ? [] : [{ post, value }];
+    });
+    if (!eligible.length) return [];
+    const highest = eligible.reduce((a, b) => (a.value >= b.value ? a : b));
+    const lowest = eligible.reduce((a, b) => (a.value <= b.value ? a : b));
+    return [highest, lowest].map(({ post, value }, index) => ({
+      label: `${index === 0 ? "Highest" : "Lowest"} ${label}`,
+      tracked_post_id: post.id,
+      thumbnail_url: post.thumbnail_url,
+      published_at: post.published_at,
+      metric,
+      value,
+    }));
+  };
+  const highlights = [...extremes("views", "views"), ...extremes("engagement_rate", "engagement")];
+  return highlights.length === 4 ? highlights : [];
+}
 
-          <Card>
-            <div className="mb-3 flex items-center gap-3">
-              <h2 className="text-xl font-black">Posts</h2>
-              <div className="ml-auto w-[150px]">
-                <UnifiedSelect
-                  label="Sort"
-                  title="Sort TikTok posts"
-                  options={tikTokSortOptions}
-                  value={sort}
-                  onChange={(next) => setSort(next as TikTokSortKey)}
-                  compact
-                />
-              </div>
-            </div>
-            <div
-              className={`hidden ${tikTokDesktopGrid} items-center gap-3 border-b border-line pb-3 text-[11px] uppercase tracking-[.06em] text-muted lg:grid`}
+function InsightsContent({
+  data,
+  highlights,
+  posts,
+  metrics,
+  rankBasis,
+  onOpen,
+  onConsent,
+}: {
+  data: InsightFields;
+  highlights: Highlight[];
+  posts: Post[];
+  metrics: MetricColumn[];
+  rankBasis: string;
+  onOpen: (id: string) => void;
+  onConsent: () => void;
+}) {
+  const years = new Set(posts.map((post) => new Date(post.published_at).getUTCFullYear()).filter(Number.isFinite));
+  const formatDate = (value: string | null) => {
+    const date = new Date(value ?? NaN);
+    if (Number.isNaN(date.getTime())) return "–";
+    return (years.size > 1 ? dateWithYearFormat : dateFormat).format(date);
+  };
+  return (
+    <div className="space-y-7">
+      {highlights.length > 0 && (
+        <section
+          aria-label="Performance summary"
+          className="grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-selected/40 sm:grid-cols-4"
+        >
+          {highlights.map((item, index) => (
+            <button
+              type="button"
+              key={item.label}
+              onClick={() => onOpen(item.tracked_post_id)}
+              className={`flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-line p-3 text-left hover:bg-selected focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-primary ${index % 2 ? "border-l" : ""} ${index ? "sm:border-l" : ""} ${index >= 2 ? "border-t sm:border-t-0" : ""}`}
             >
-              <span>Rank</span>
-              <span>Post</span>
-              {tikTokColumns.map((column) => (
-                <span key={column.key} className={sort === column.key ? "font-black" : "font-normal"}>
-                  {column.label}
+              <span className="w-full text-[11px] font-bold uppercase tracking-wide text-muted">{item.label}</span>
+              <PostThumbnail url={item.thumbnail_url} className="h-9 w-8 rounded-md object-cover" />
+              <span className="min-w-0">
+                <span className="block break-words text-lg font-black leading-tight tabular-nums">
+                  {formatMetric(item.metric, item.value)}
                 </span>
-              ))}
+                <time dateTime={item.published_at} className="block text-xs text-muted">
+                  {formatDate(item.published_at)}
+                </time>
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+      <InsightSection data={data} onOpen={onOpen} onConsent={onConsent} formatDate={formatDate} />
+      <PostsTable
+        posts={posts}
+        highlights={highlights}
+        metrics={metrics}
+        rankBasis={rankBasis}
+        onOpen={onOpen}
+        formatDate={formatDate}
+      />
+    </div>
+  );
+}
+
+function PostThumbnail({ url, className }: { url?: string | null; className: string }) {
+  return url ? (
+    <img src={url} alt="" loading="lazy" className={`shrink-0 ${className}`} />
+  ) : (
+    <span aria-hidden="true" className={`block shrink-0 bg-line-strong ${className}`} />
+  );
+}
+
+function InsightSection({
+  data,
+  onOpen,
+  onConsent,
+  formatDate,
+}: {
+  data: InsightFields;
+  onOpen: (id: string) => void;
+  onConsent: () => void;
+  formatDate: (value: string | null) => string;
+}) {
+  const { insight, insight_status: status } = data;
+  if (!insight && status !== "pending" && status !== "consent_required") return null;
+
+  const thumbnail = (post: InsightPost, label: string) => (
+    <button
+      type="button"
+      key={post.tracked_post_id}
+      onClick={() => onOpen(post.tracked_post_id)}
+      aria-label={`${label}, ${formatDate(post.published_at)}`}
+      className="text-left text-xs text-muted hover:text-primary-hover"
+    >
+      <PostThumbnail url={post.thumbnail_url} className="h-[72px] w-[72px] rounded-lg object-cover" />
+      <time dateTime={post.published_at ?? undefined} className="mt-1 block">
+        {formatDate(post.published_at)}
+      </time>
+    </button>
+  );
+  return (
+    <section aria-labelledby="insight-title">
+      <h2 id="insight-title" className="text-xl font-black">
+        Insight
+      </h2>
+      {insight ? (
+        <div className="mt-3 grid gap-4 md:grid-cols-3">
+          <div className="border-t-2 border-sky px-2 py-3">
+            <h3 className="text-base font-black">What worked</h3>
+            <p className="mt-2 text-xs font-bold">Outstanding post</p>
+            {insight.selection_basis && (
+              <p className="mt-0.5 text-xs leading-snug text-muted">{insight.selection_basis}</p>
+            )}
+            <div className="mt-2">{thumbnail(insight.best_post, "Open outstanding post")}</div>
+            <InsightBullets entries={insight.strengths} />
+          </div>
+          <div className="border-t-2 border-line-strong px-2 py-3">
+            <h3 className="text-base font-black">Needs improvement</h3>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {insight.weakest_posts.map((post, index) => thumbnail(post, `Open weaker post ${index + 1}`))}
             </div>
-            {sorted.map((post) => (
-              <TikTokPostRow
-                key={post.id}
-                post={post}
-                sort={sort}
-                refreshing={refreshing === post.id}
-                onOpen={() => onOpen(`tiktok:${post.id}`)}
-                onRefresh={() => void refresh(post)}
-              />
-            ))}
-            {items.length > collapsedCount && !showAll ? (
-              <button onClick={() => setShowAll(true)} className="min-h-11 pt-4 text-[15px] font-black text-primary">
-                Show all {items.length}
-              </button>
-            ) : null}
-          </Card>
+            <InsightBullets entries={insight.weaknesses} />
+          </div>
+          <div className="border-t-2 border-primary bg-selected px-3 py-3">
+            <h3 className="text-base font-black text-selected-ink">Next post recipe</h3>
+            <InsightBullets entries={insight.next_post_plan} />
+          </div>
         </div>
+      ) : status === "pending" ? (
+        <p className="mt-2 text-sm text-muted" role="status">
+          Your insight is being prepared.
+        </p>
+      ) : (
+        <>
+          <p className="mt-2 text-sm text-muted">AI processing consent is required for insights.</p>
+          <button
+            type="button"
+            onClick={onConsent}
+            className="mt-3 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-surface hover:bg-primary-hover"
+          >
+            Review AI data use
+          </button>
+        </>
       )}
     </section>
   );
 }
 
-function TikTokPostRow({
-  post,
-  sort,
-  refreshing,
-  onOpen,
-  onRefresh,
-}: {
-  post: TikTokTrackedPost;
-  sort: TikTokSortKey;
-  refreshing: boolean;
-  onOpen: () => void;
-  onRefresh: () => void;
-}) {
-  const rank = post.rank ? `#${post.rank}` : "–";
-  const cover = post.thumbnail_url ? (
-    <img src={post.thumbnail_url} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover" />
-  ) : (
-    <span className="h-14 w-14 shrink-0 rounded-xl bg-line-strong" />
-  );
-  const rowProps = {
-    role: "button",
-    tabIndex: 0,
-    onClick: onOpen,
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key === "Enter") onOpen();
-    },
-  };
-  const refreshButton = (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        onRefresh();
-      }}
-      className="min-h-8 text-[12px] font-semibold text-primary disabled:opacity-50"
-      disabled={refreshing}
-    >
-      {refreshing ? "Refreshing…" : "Refresh"}
-    </button>
-  );
+function InsightBullets({ entries }: { entries: string[] }) {
   return (
-    <div className="border-b border-line last:border-0">
-      <div
-        {...rowProps}
-        className="grid min-h-[72px] cursor-pointer grid-cols-[32px_minmax(108px,1fr)_72px] items-center gap-3 py-2 lg:hidden"
-      >
-        <span className="font-semibold">{rank}</span>
-        <span className="flex items-center gap-2">
-          {cover}
-          {refreshButton}
-        </span>
-        <span className="text-right font-black">{tikTokMetricValue(post, sort)}</span>
-      </div>
-      <div
-        {...rowProps}
-        className={`hidden min-h-[72px] cursor-pointer ${tikTokDesktopGrid} items-center gap-3 py-2 lg:grid`}
-      >
-        <span className="font-semibold">{rank}</span>
-        <span className="flex items-center gap-3">
-          {cover}
-          {refreshButton}
-        </span>
-        {tikTokColumns.map((column) => (
-          <span key={column.key} className={sort === column.key ? "font-black" : "font-normal"}>
-            {tikTokMetricValue(post, column.key)}
-          </span>
-        ))}
-      </div>
-    </div>
+    <ul className="mt-2 list-disc space-y-1.5 pl-4 text-sm leading-snug">
+      {entries.slice(0, 2).map((entry, index) => (
+        <li key={index}>
+          {entry.split(/(\d+(?:,\d{3})*(?:\.\d+)?%?)/g).map((part, partIndex) =>
+            partIndex % 2 ? (
+              <strong key={partIndex} className="font-extrabold">
+                {part}
+              </strong>
+            ) : (
+              part
+            ),
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function PostRow({
-  post,
-  sort,
-  refreshing,
-  cooldown,
+function PostsTable({
+  posts,
+  highlights,
+  metrics,
+  rankBasis,
   onOpen,
-  onRefresh,
+  formatDate,
 }: {
-  post: PerformancePost;
-  sort: SortKey;
-  refreshing: boolean;
-  cooldown: boolean;
-  onOpen: () => void;
-  onRefresh: () => void;
+  posts: Post[];
+  highlights: Highlight[];
+  metrics: MetricColumn[];
+  rankBasis: string;
+  onOpen: (id: string) => void;
+  formatDate: (value: string) => string;
 }) {
-  const rank = post.rank ? `#${post.rank}` : "–";
-  const selectedValue = cellValue(post, sort);
-  const rowProps = {
-    role: "button",
-    tabIndex: 0,
-    onClick: onOpen,
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key === "Enter") onOpen();
-    },
+  const [sorting, setSorting] = useState<{ key: SortKey; direction: "ascending" | "descending" }>({
+    key: "newest",
+    direction: "descending",
+  });
+  const [showAll, setShowAll] = useState(false);
+  const sortBy = (key: SortKey, toggle = false) => {
+    setSorting((current) => ({
+      key,
+      direction:
+        toggle && current.key === key
+          ? current.direction === "ascending"
+            ? "descending"
+            : "ascending"
+          : key === "rank"
+            ? "ascending"
+            : "descending",
+    }));
   };
-  const refreshControl = post.needs_refresh ? (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        onRefresh();
-      }}
-      className={`min-h-8 shrink-0 text-[12px] font-semibold text-primary ${refreshing || cooldown ? "opacity-50" : ""}`}
-    >
-      {refreshing ? "Refreshing…" : cooldown ? "Refreshed" : "Refresh"}
-    </button>
-  ) : null;
-  const cover = post.thumbnail_url ? (
-    <img src={post.thumbnail_url} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover object-center" />
-  ) : (
-    <span className="h-14 w-14 shrink-0 rounded-xl bg-line-strong" />
-  );
+  const sortValue = (post: Post) => {
+    if (sorting.key === "rank") return post.rank;
+    if (sorting.key === "newest") {
+      const timestamp = Date.parse(post.published_at);
+      return Number.isNaN(timestamp) ? null : timestamp;
+    }
+    return post.metrics[sorting.key];
+  };
+  const sorted = [...posts].sort((a, b) => {
+    const left = sortValue(a);
+    const right = sortValue(b);
+    if (left == null) return right == null ? 0 : 1;
+    if (right == null) return -1;
+    return sorting.direction === "ascending" ? left - right : right - left;
+  });
+  const visible = showAll ? sorted : sorted.slice(0, collapsedCount);
+  const rankStyle = sorting.key === "rank" ? "text-ink" : "text-muted";
+
+  const sortHeader = (key: SortKey, label: string, className = "", title?: string) => {
+    const active = sorting.key === key;
+    return (
+      <th key={key} scope="col" aria-sort={active ? sorting.direction : undefined} className={className}>
+        <button
+          type="button"
+          title={title}
+          onClick={() => sortBy(key, true)}
+          className={`inline-flex min-h-10 items-center gap-1 whitespace-nowrap hover:text-primary-hover ${active ? "font-bold text-primary-hover" : "font-medium"}`}
+        >
+          <span>{label}</span>
+          <span aria-hidden="true">{active ? (sorting.direction === "ascending" ? "↑" : "↓") : "↕"}</span>
+        </button>
+        {key === "rank" && <span className="-mt-1 block pb-2 text-[10px] font-normal">by views</span>}
+      </th>
+    );
+  };
 
   return (
-    <div className="border-b border-line last:border-0">
-      <div
-        {...rowProps}
-        className="grid min-h-[72px] cursor-pointer grid-cols-[32px_minmax(108px,1fr)_72px] items-center gap-3 py-2 text-left lg:hidden"
-      >
-        <span className="font-semibold">{rank}</span>
-        <span className="flex min-w-0 items-center gap-2">
-          {cover}
-          {refreshControl}
-        </span>
-        <span className="text-right font-black" aria-label={`${sortLabel[sort]}: ${selectedValue}`}>
-          {selectedValue}
-        </span>
+    <Card>
+      <div className="mb-3 flex items-center gap-3">
+        <h2 id="insights-posts-title" className="text-xl font-black">
+          Posts
+        </h2>
+        <div className="ml-auto w-[150px]">
+          <UnifiedSelect
+            label="Sort"
+            title="Sort posts"
+            options={(["newest", "rank", ...metrics] as SortKey[]).map((value) => ({
+              value,
+              label: sortLabels[value],
+            }))}
+            value={sorting.key}
+            onChange={(next) => sortBy(next as SortKey)}
+            compact
+          />
+        </div>
       </div>
-      <div
-        {...rowProps}
-        className={`hidden min-h-[72px] cursor-pointer ${desktopGrid} items-center gap-3 py-2 text-left lg:grid`}
-      >
-        <span className="font-semibold">{rank}</span>
-        <span className="flex min-w-0 items-center gap-3">
-          {cover}
-          {refreshControl}
-        </span>
-        {columns.map((column) => (
-          <span key={column.key} className={sort === column.key ? "font-black" : "font-normal"}>
-            {cellValue(post, column.key)}
-          </span>
-        ))}
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Scrollable posts table">
+        <table
+          aria-labelledby="insights-posts-title"
+          className="w-full min-w-[660px] border-collapse text-left text-sm"
+        >
+          <thead className="border-b border-line text-xs text-muted">
+            <tr>
+              {sortHeader("rank", "Rank", `pl-2 pr-3 ${rankStyle}`, rankBasis)}
+              <th scope="col" className="w-[166px] px-2 font-medium">
+                Post
+              </th>
+              {sortHeader("newest", "Date", "px-2")}
+              {metrics.map((key) =>
+                sortHeader(
+                  key,
+                  key === "engagement_rate" ? "Eng." : sortLabels[key],
+                  "px-2 text-right",
+                  sortLabels[key],
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {visible.map((post) => {
+              const date = formatDate(post.published_at);
+              const chips = highlights.filter((item) => item.tracked_post_id === post.id);
+              return (
+                <tr key={post.id} className="cursor-pointer hover:bg-subtle" onClick={() => onOpen(post.id)}>
+                  <td className={`pl-2 pr-3 tabular-nums ${rankStyle}`}>{post.rank == null ? "–" : `#${post.rank}`}</td>
+                  <td className="px-2 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Open post from ${date}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpen(post.id);
+                        }}
+                        className="shrink-0 rounded-lg focus-visible:outline focus-visible:outline-primary"
+                      >
+                        <PostThumbnail
+                          url={post.thumbnail_url}
+                          className="h-[72px] w-[72px] rounded-lg object-cover sm:h-20 sm:w-20"
+                        />
+                      </button>
+                      {chips.length > 0 && (
+                        <ul aria-label="Highlights" className="flex flex-col items-start gap-1">
+                          {chips.map(({ label }) => (
+                            <li
+                              key={label}
+                              className="whitespace-nowrap rounded-full bg-selected px-1.5 py-0.5 text-[10px] font-semibold text-selected-ink"
+                            >
+                              {highlightChips[label]}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    {post.refresh && (
+                      <button
+                        type="button"
+                        className="mt-1 min-h-7 text-xs font-semibold text-primary-hover disabled:opacity-50"
+                        disabled={post.refresh.disabled}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          post.refresh?.run();
+                        }}
+                      >
+                        {post.refresh.label}
+                      </button>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-2 tabular-nums">
+                    <time dateTime={post.published_at}>{date}</time>
+                  </td>
+                  {metrics.map((key) => (
+                    <td key={key} className="whitespace-nowrap px-2 text-right tabular-nums">
+                      {formatMetric(key, post.metrics[key])}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-    </div>
+      {posts.length > collapsedCount && !showAll && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="min-h-11 pt-3 text-left text-sm font-black text-primary"
+        >
+          Show all {formatNumber(posts.length)}
+        </button>
+      )}
+    </Card>
   );
 }

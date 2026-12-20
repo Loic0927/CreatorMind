@@ -96,7 +96,9 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-canvas-gradient bg-fixed text-ink">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-line bg-sidebar p-5 lg:flex lg:flex-col">
+      <aside
+        className={`fixed left-0 z-30 hidden w-64 border-r border-line bg-sidebar p-5 lg:flex lg:flex-col ${tab === "insights" ? "top-0 h-dvh overflow-y-auto" : "inset-y-0"}`}
+      >
         <Brand />
         <nav className="-mx-5 mt-10 bg-sidebar">
           {tabs.map((item) => (

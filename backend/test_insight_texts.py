@@ -64,17 +64,16 @@ def _post(identifier: str, rate: int, *, mature: bool = True, media_type: str = 
 
 def _structured_insight():
     return {
-        "strengths": ["The best post had more views.", "The caption names its topic."],
-        "weaknesses": ["The weaker posts earned fewer comments than the best post."],
+        "strengths": ["The caption names its topic."],
+        "weaknesses": ["The weaker captions open with a broader topic."],
         "next_post_plan": ["Keep the same format, hook and caption.", "Test a CTA asking a specific question."],
     }
 
 
-def test_account_insight_selection_and_cache(monkeypatch):
+def test_account_insight_selection_and_cache():
     repo = _TextCacheRepository()
     calls = []
     posts = [{**_post(str(i), i), "metrics": {key: i * 100 for key in insight_texts._TIKTOK_SIGNALS}} for i in range(6)]
-    analyses = {}
 
     def generate(prompt):
         calls.append(_prompt_data(prompt))
@@ -83,14 +82,13 @@ def test_account_insight_selection_and_cache(monkeypatch):
     def forbidden(_):
         pytest.fail("Insight cache hit must not call the model")
 
-    def build(generator=generate, **kwargs):
+    def build(generator=generate, *, write=True, **kwargs):
         return insight_texts.build_account_insight(
             "user",
             "tiktok",
             posts,
             repository=repo,
-            analysis_for=lambda post: analyses.get(post["tracked_post_id"]),
-            generate=True,
+            generate=write,
             generator=generator,
             **kwargs,
         )
@@ -98,22 +96,24 @@ def test_account_insight_selection_and_cache(monkeypatch):
     first = build()["insight"]
     assert first["best_post"]["tracked_post_id"] == "5"
     assert [post["tracked_post_id"] for post in first["weakest_posts"]] == ["0", "1"]
-    assert all(not post["analysis_available"] for post in calls[0]["posts"])
+    assert first["strengths"][0] == "Views: 500 (No. 1 among comparable posts)."
+    assert calls[0]["posts"][0]["metrics"]["views"] == 500
+    assert all("analysis" not in post and "comment_themes" not in post for post in calls[0]["posts"])
     posts[2]["metrics"]["views"] = 250
-    posts[5]["metrics"]["views"] = 550
     posts[5]["thumbnail_url"] = "new-cover.png"
     updated = build(forbidden)["insight"]["best_post"]
-    assert updated["headline_metric"]["value"] == 550
+    assert updated["headline_metric"]["value"] == 500
     assert updated["thumbnail_url"] == "new-cover.png"
     assert len(repo.writes) == 1
 
+    posts[5]["metrics"]["views"] = 550
+    assert build(write=False) == {"insight_status": "pending", "insight": None}
+    assert build()["insight"]["strengths"][0] == "Views: 550 (No. 1 among comparable posts)."
+    assert calls[-1]["posts"][0]["metrics"]["views"] == 550
     posts[2]["metrics"] = dict.fromkeys(insight_texts._TIKTOK_SIGNALS, 1000)
     assert build()["insight"]["best_post"]["tracked_post_id"] == "2"
     posts[3]["metrics"] = dict.fromkeys(insight_texts._TIKTOK_SIGNALS, -1)
     assert [post["tracked_post_id"] for post in build()["insight"]["weakest_posts"]] == ["0", "3"]
-    analyses["2"] = {"summary_sections": {"verdict": "Saved analysis"}, "stands_out": [], "weaker": []}
-    assert build()["insight_status"] == "ready"
-    assert calls[-1]["posts"][0]["analysis_available"]
     assert len(calls) == 4
 
     attempts = []
@@ -128,8 +128,43 @@ def test_account_insight_selection_and_cache(monkeypatch):
     assert len(attempts) == 2
     assert build(forbidden, account_context="changed") == result
     assert build(forbidden, consented=False)["insight_status"] == "consent_required"
+    posts[2]["metrics"]["views"] = 1050
+    assert build(invalid) == {"insight_status": "none", "insight": None}
+    assert build(write=False) == {"insight_status": "none", "insight": None}
     posts.pop()
     assert build(forbidden)["insight_status"] == "none"
+
+
+def test_account_insight_uses_live_percentages_and_rejects_model_counts():
+    repo = _TextCacheRepository()
+    posts = [_post(str(i), 100) for i in range(6)]
+    for index, post in enumerate(posts):
+        post["metrics"].update({"comments": index, "reach": 2000})
+    posts[4]["metrics"].update({"comments": 6, "reach": 4000, "saves": 60, "shares": 32})
+    # The chosen post leads on comments per reach, while another post leads on shares.
+    posts[5]["metrics"].update({"views": 300, "saves": 22, "shares": 13})
+    posts[3]["metrics"]["views"] = 300
+    replies = iter(
+        [
+            {**_structured_insight(), "weaknesses": ["The weaker post had 4 comments and 5 shares."]},
+            _structured_insight(),
+        ]
+    )
+    attempts = []
+
+    def generate(prompt):
+        attempts.append(_prompt_data(prompt))
+        return json.dumps(next(replies))
+
+    posts[1]["metrics"]["views"] = 350
+    result = insight_texts.build_account_insight(
+        "user", "instagram", posts, repository=repo, generate=True, generator=generate
+    )["insight"]
+    assert len(attempts) == 2
+    assert attempts[0]["posts"][0]["metrics"]["comments"] == 5
+    assert result["best_post"]["tracked_post_id"] == "5"
+    assert result["strengths"][0] == "Comments per reach: 0.25% (No. 1 among comparable posts)."
+    assert "5 shares" not in " ".join(result["weaknesses"])
 
 
 def test_account_insight_hysteresis_keeps_incumbents_until_five_points():
@@ -147,7 +182,7 @@ def test_account_insight_hysteresis_keeps_incumbents_until_five_points():
     assert select() == ["21", "0", "1"]
 
 
-def test_account_insight_missing_analysis_retry_and_empty_cache():
+def test_account_insight_retries_invalid_json_and_caches_empty_result():
     repo = _TextCacheRepository()
     posts = [_post(str(i), i * 100) for i in range(6)]
     posts += [_post("young", 100000, mature=False), _post("video", 100000, media_type="REELS")]

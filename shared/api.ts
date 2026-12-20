@@ -201,6 +201,7 @@ export type InsightPost = {
 export type InsightFields = {
   insight?: {
     best_post: InsightPost & { headline_metric: { label: string; value: number | null } };
+    selection_basis?: string;
     weakest_posts: InsightPost[];
     strengths: string[];
     weaknesses: string[];

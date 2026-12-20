@@ -501,8 +501,8 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
         generate=True,
         generator=lambda _: json.dumps(
             {
-                "strengths": ["Most views.", "Most likes."],
-                "weaknesses": ["Both weaker videos had fewer views than the best."],
+                "strengths": ["The format gives the topic a visual focus."],
+                "weaknesses": ["The other captions leave the topic open."],
                 "next_post_plan": ["Keep the same hook and format.", "Test a short question in the caption."],
             }
         ),

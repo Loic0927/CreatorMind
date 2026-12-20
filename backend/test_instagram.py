@@ -176,7 +176,10 @@ def test_publish_graph_error_logs_metadata_without_provider_payload(monkeypatch,
         instagram.publish_instagram_image("secret-token", "ig-user", "https://storage.test/secret-url", "Caption")
 
     assert failure.value.code == "instagram_token_invalid"
-    assert "stage=container_create http_status=400 error_code=190 error_subcode=463 fbtrace_id=AExampleTraceId" in caplog.text
+    assert (
+        "stage=container_create http_status=400 error_code=190 error_subcode=463 fbtrace_id=AExampleTraceId"
+        in caplog.text
+    )
     assert "secret-token" not in caplog.text
     assert "secret-url" not in caplog.text
 
@@ -659,6 +662,9 @@ class _CacheContent:
     def get_text_caches(self, user_id, cache_keys):
         return {key: self.caches[user_id, key] for key in cache_keys if (user_id, key) in self.caches}
 
+    def upsert_text_cache(self, entry):
+        self.caches[entry.user_id, entry.cache_key] = entry
+
 
 def test_tracked_detail_counts_ready_mature_peers_and_unlocks_at_six(monkeypatch):
     now = datetime(2026, 12, 8, tzinfo=UTC)
@@ -953,16 +959,7 @@ def test_account_insights_reads_cached_suggestion_once_without_generation(monkey
 def test_account_insights_returns_structured_text_with_live_post_data(monkeypatch):
     now = datetime.now(UTC)
     items = [_api_item(str(i), now, views=100 * i) for i in range(1, 7)]
-    content = _CacheContent(
-        {
-            ("user-1", "account_insight:instagram:account-1"): SimpleNamespace(
-                prompt_version=insight_texts.INSIGHT_VERSION,
-                text='{"best":"tracked-6","weakest":["tracked-1","tracked-2"],"text":'
-                '{"strengths":["Saved strength."],"weaknesses":["Saved contrast."],'
-                '"next_post_plan":["Saved recipe."]}}',
-            )
-        }
-    )
+    content = _CacheContent()
     items[-1]["media"].thumbnail_url = "https://example.test/latest.jpg"
     monkeypatch.setattr(
         instagram_api,
@@ -970,17 +967,52 @@ def test_account_insights_returns_structured_text_with_live_post_data(monkeypatc
         lambda _: SimpleNamespace(id="account-1", status="connected", session_sync_error=None),
     )
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(insight_texts, "has_ai_processing_consent", lambda _: True)
     monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
     monkeypatch.setattr(instagram_api, "load_tracked_items", lambda *args, **kwargs: (items, {}))
     user = AuthenticatedUser(id="user-1", email="user@example.test", token_hash="hash")
 
+    def generate():
+        insight_texts.build_account_insight(
+            user.id,
+            "instagram",
+            instagram_api.instagram_insight_posts(items),
+            repository=content,
+            connection_id="account-1",
+            generate=True,
+            generator=lambda _: json.dumps(
+                {
+                    "strengths": ["The caption introduces its topic clearly."],
+                    "weaknesses": ["The other captions are broader."],
+                    "next_post_plan": ["Keep the same opening."],
+                }
+            ),
+        )
+
+    generate()
     result = instagram_api.account_insights(user)
 
     assert result["insight_status"] == "ready"
     assert result["insight"]["best_post"]["thumbnail_url"] == "https://example.test/latest.jpg"
     assert result["insight"]["best_post"]["headline_metric"]["value"] == items[-1]["latest"].reach
-    assert result["next_post_suggestion"] == "Saved recipe."
+    assert result["next_post_suggestion"] == "Keep the same opening."
     assert result["next_post_suggestion_status"] == "ready"
+
+    items[-1]["latest"].comments = 10
+    items[-1]["latest"].shares = 13
+    pending = instagram_api.account_insights(user)
+    row = next(post for post in pending["performance_posts"] if post["tracked_post_id"] == "tracked-6")
+    assert row["metrics"]["comments"] == 10
+    assert row["metrics"]["shares"] == 13
+    assert pending["insight_status"] == "pending"
+    assert pending["insight"] is None
+    generate()
+    refreshed = instagram_api.account_insights(user)
+    assert refreshed["insight_status"] == "ready"
+    assert (
+        refreshed["insight"]["weaknesses"][0]
+        == "Comments: 3 and 3 on the posts shown, compared with 10 on the outstanding post."
+    )
 
 
 def test_account_insights_hides_cached_suggestion_when_consent_is_revoked(monkeypatch):

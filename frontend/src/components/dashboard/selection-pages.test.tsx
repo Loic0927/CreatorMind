@@ -163,6 +163,7 @@ describe("selection controls on active pages", () => {
     const settingsLayout = settings.container.firstElementChild?.className;
     settings.unmount();
     const insights = render(<InsightsTab session={session} onOpen={() => {}} />);
+    await screen.findByRole("table", { name: "Posts" });
     const insightsLayout = insights.container.firstElementChild?.className;
     expect({ createLayout, settingsLayout, insightsLayout }).toMatchInlineSnapshot(`
       {
