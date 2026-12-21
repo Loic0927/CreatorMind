@@ -136,7 +136,10 @@ function InstagramTrackingReport({
   };
   const analysis = post?.analysis;
   const summary = analysis?.summary_sections;
-  const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
+  const comparison =
+    analysis?.summary_status === "ready" || analysis?.comparison_feedback_status === "ready"
+      ? analysis.comparison_feedback
+      : null;
 
   if (!postId)
     return (

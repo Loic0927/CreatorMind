@@ -19,6 +19,12 @@ from backend.storage.models import TikTokConnection
 from backend.storage.sql_models import Base, UserRecord
 from backend.storage.tiktok_repository import TikTokRepository
 
+MATURE_TIKTOK_CREATE_TIME = 1_700_000_000
+TIKTOK_INTERPRETATION = {
+    "interpretation": "A more descriptive first line may clarify what the post covers.",
+    "next_test": "Name the subject and the result in the first line of the next caption.",
+}
+
 
 @pytest.fixture
 def tiktok_environment(monkeypatch):
@@ -179,6 +185,7 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
         "shares": 6,
         "engagement_rate": 10.0,
         "published_at": datetime.now(UTC) - timedelta(days=3),
+        "metrics_updated_at": datetime.now(UTC),
     }
     peers = [
         {"id": "one", "views": 100, "likes": 10, "comments": 2, "shares": 2, "engagement_rate": 14.0},
@@ -202,10 +209,75 @@ def test_tiktok_analysis_preserves_comparisons_without_ai_consent(monkeypatch, t
     assert all("usual range" not in item["observation"] for item in summary["insights"])
 
 
+@pytest.mark.parametrize(
+    "now_minutes, captured_minutes, eligible",
+    [(1439, 1440, False), (1440, 1439, False), (1440, None, False), (1440, 1440, True)],
+)
+def test_tiktok_summary_gate_uses_publication_and_metrics_capture(now_minutes, captured_minutes, eligible):
+    published = datetime(2026, 12, 8, tzinfo=UTC)
+    post = {
+        "published_at": published,
+        "metrics_updated_at": None if captured_minutes is None else published + timedelta(minutes=captured_minutes),
+    }
+    assert tiktok_feedback.tiktok_summary_gate(post, published + timedelta(minutes=now_minutes)) == (
+        eligible,
+        published + timedelta(hours=24),
+    )
+
+
+@pytest.mark.parametrize("hours_since_publication", [2, None])
+def test_tiktok_detail_and_refresh_withhold_analysis_until_eligible(
+    monkeypatch, tiktok_environment, hours_since_publication
+):
+    user = SimpleNamespace(id="user-1")
+    auth.set_ai_processing_consent(user.id, True)
+    published = (
+        (datetime.now(UTC) - timedelta(hours=hours_since_publication)).replace(microsecond=0)
+        if hours_since_publication is not None
+        else None
+    )
+    video = {"id": "recent", "create_time": int(published.timestamp()) if published else None, "view_count": 300}
+    for index in (1, 2):
+        tiktok_environment.track_post(
+            user.id, {"id": f"peer-{index}", "create_time": MATURE_TIKTOK_CREATE_TIME, "view_count": index * 50}
+        )
+    post = tiktok_environment.track_post(user.id, video)
+    tiktok_environment.upsert_connection(_connection(), encrypted_access_token="test", encrypted_refresh_token="test")
+    monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
+    monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", lambda *_: [video])
+
+    def unexpected_analysis(*args, **kwargs):
+        pytest.fail("The report must not read or generate summaries before it is eligible")
+
+    monkeypatch.setattr(tiktok_feedback, "_saved_summary", unexpected_analysis)
+    monkeypatch.setattr(tiktok_feedback, "analyze_cached_media", unexpected_analysis)
+    tasks = BackgroundTasks()
+    for detail in [
+        tiktok_api.tracked_post(post["id"], user=user),
+        tiktok_api.refresh_tracked_post(post["id"], user=user, background_tasks=tasks),
+    ]:
+        assert detail["views"] == 300
+        analysis = tiktok_api.TikTokTrackedDetail.model_validate(detail).analysis
+        assert analysis.summary_status == ("waiting_24h" if published else "none")
+        assert analysis.summary_available_at == (published + timedelta(hours=24) if published else None)
+        assert analysis.summary is None and analysis.summary_sections is None
+        assert analysis.comparison_feedback is None and analysis.comparison_feedback_status == "none"
+        assert not analysis.comparable and analysis.usual_ranges == []
+    assert all(task.func is not tiktok_feedback.refresh_tiktok_feedback for task in tasks.tasks)
+    tiktok_feedback.refresh_tiktok_feedback(user.id, post["id"])
+
+
 @pytest.mark.parametrize("response", ["valid", "missing_section", "unsupported_number", "provider_error"])
 def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeypatch, tiktok_environment, response):
     auth.set_ai_processing_consent("user-1", True)
-    video = {"id": "coin", "title": "Coin #Tutorial", "view_count": 87, "like_count": 41, "comment_count": 10}
+    video = {
+        "id": "coin",
+        "title": "Coin #Tutorial",
+        "create_time": MATURE_TIKTOK_CREATE_TIME,
+        "view_count": 87,
+        "like_count": 41,
+        "comment_count": 10,
+    }
     post = tiktok_environment.track_post("user-1", video)
     tiktok_environment.upsert_connection(_connection(), encrypted_access_token="test", encrypted_refresh_token="test")
     monkeypatch.setattr(tiktok_api, "access_token_for", lambda _: "test-token")
@@ -214,22 +286,18 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
 
     def gemini(prompt, **kwargs):
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
-        metrics = instagram_feedback._get(facts, "post_metrics")["evidence"]
-        assert metrics["views"] == 87
-        assert metrics["likes"] == 41
-        assert metrics["engagement_rate"] == 58.6
-        assert instagram_feedback._get(facts, "metric_ratios")["evidence"]["likes_per_view_pct"] == 47.1
+        signals = instagram_feedback._get(facts, "summary_signals")["evidence"]
+        assert signals["measured_signals"] == {"comments": "10"}
         assert not any(fact["id"] == "comparison_rows" for fact in facts)
         assert "image_bytes" not in kwargs
         calls.append(prompt)
         if response == "provider_error":
             raise instagram_feedback.GeminiUpstreamError("provider temporarily unavailable")
-        payload = instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"})
-        payload["verdict"] = "The video received 87 recorded views."
+        payload = TIKTOK_INTERPRETATION | {"next_test": "Replace “Coin” with the name of the coin trick."}
         if response == "missing_section":
             del payload["next_test"]
         if response == "unsupported_number":
-            payload["verdict"] = "The video received 9000 recorded views."
+            payload["interpretation"] = "The video received 9000 recorded views."
         return json.dumps(payload)
 
     monkeypatch.setattr(instagram_feedback, "generate_gemini_content", gemini)
@@ -247,8 +315,8 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     assert len(calls) == (2 if response in {"missing_section", "unsupported_number"} else 1)
     cached = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert cached["summary_status"] == "ready"
-    expected = "The video received 87 recorded views." if response == "valid" else result["summary_sections"]["verdict"]
-    assert cached["summary_sections"]["verdict"] == expected
+    assert cached["summary_sections"]["verdict"] == result["summary_sections"]["verdict"]
+    assert ("coin trick" in cached["summary_sections"]["next_test"]) == (response == "valid")
     assert cached["audience_comments"]["state"] == "unavailable"
 
 
@@ -256,7 +324,13 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
 def test_tiktok_refresh_caches_comparison_from_summary_and_ranges(monkeypatch, tiktok_environment, response):
     user = SimpleNamespace(id="user-1")
     auth.set_ai_processing_consent(user.id, response != "no_consent")
-    video = {"id": "selected", "view_count": 300, "like_count": 4, "comment_count": 5}
+    video = {
+        "id": "selected",
+        "create_time": MATURE_TIKTOK_CREATE_TIME,
+        "view_count": 300,
+        "like_count": 4,
+        "comment_count": 5,
+    }
     post = tiktok_environment.track_post(user.id, video)
     for number in (1, 2):
         tiktok_environment.track_post(
@@ -271,7 +345,7 @@ def test_tiktok_refresh_caches_comparison_from_summary_and_ranges(monkeypatch, t
         assert response != "no_consent"
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
         if not (chart := instagram_feedback._find(facts, "comparison_rows")):
-            return json.dumps(instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"}))
+            return json.dumps(TIKTOK_INTERPRETATION)
         calls.append(chart)
         assert kwargs["system_instruction"].startswith(instagram_feedback.COMPARISON_INSTRUCTIONS)
         assert chart["evidence"]["comparison_basis"] == "lifetime"
@@ -321,6 +395,7 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
     video = {
         "id": "star",
         "title": "Fold a paper star #Origami",
+        "create_time": MATURE_TIKTOK_CREATE_TIME,
         "cover_image_url": f"{cover}?signature=old",
         "duration": 20,
         "view_count": 300,
@@ -352,8 +427,7 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
             assert facts[0]["source"] == "cover"
             return json.dumps(
                 {
-                    "format_type": "tutorial",
-                    "hook_first_3s": "",
+                    "hook_first_2s": "",
                     "opening_frame": "A hand holds a yellow paper star.",
                     "topic_clear_by_seconds": None,
                     "opening_promise": "",
@@ -366,7 +440,9 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
                     "ending": "",
                 }
             )
-        return json.dumps(instagram_feedback.summary_template(facts).model_dump(exclude={"post_type"}))
+        return json.dumps(
+            TIKTOK_INTERPRETATION | {"next_test": "Put the paper star’s result in the caption first line."}
+        )
 
     monkeypatch.setattr(tiktok_feedback, "load_tiktok_cover", download)
     monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", query)
@@ -401,9 +477,10 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
         assert len(requests) == 2
         assert media_fact["evidence"]["source"] == "cover"
         assert any(
-            item["fact_id"] == "media_analysis" and "cover" in item["observation"]
+            item["fact_id"] == "summary_signals" and "cover" in item["observation"]
             for item in analysis["summary_sections"]["insights"]
         )
+        assert "can’t assess the first two seconds" in analysis["summary_sections"]["insights"][0]["meaning"]
     tiktok_environment.refresh_tracked_post("user-1", post["id"], video | {"cover_image_url": f"{cover}?signature=new"})
     tiktok_feedback.refresh_tiktok_feedback("user-1", post["id"])
     assert len(downloads) == (1 if scenario == "cover" else 2)
@@ -522,7 +599,8 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
 
 @pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])
 def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics):
-    selected = {"id": "selected", **metrics}
+    now = datetime.now(UTC)
+    selected = {"id": "selected", "published_at": now - timedelta(days=2), "metrics_updated_at": now, **metrics}
     analysis = tiktok_api._tiktok_analysis(selected, [selected, {"id": "peer", **metrics}], user_id="user-1")
     assert not analysis["comparable"]
     assert analysis["comparable_count"] == 1

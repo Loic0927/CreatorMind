@@ -93,7 +93,10 @@ describe("AnalyzeTab", () => {
     render(<AnalyzeTab session={session} onClear={() => {}} />);
     if (platform === "TikTok") fireEvent.click(screen.getByRole("button", { name: platform }));
 
-    expect(await screen.findByText(caption)).toHaveClass("line-clamp-2");
+    const captionLine = await screen.findByText(caption);
+    expect(captionLine).toHaveClass("truncate");
+    expect(captionLine.parentElement).toHaveClass("flex", "h-full", "flex-col");
+    expect(captionLine.nextElementSibling).toHaveClass("mt-auto", "grid-cols-3");
     expect(screen.queryByText(/#cardtag/)).not.toBeInTheDocument();
   });
 
@@ -252,6 +255,40 @@ describe("AnalyzeTab", () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(getTrackedPost).toHaveBeenCalledTimes(2);
     expect(refreshTrackedPost).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the platform summary once and renders its three paragraphs", async () => {
+    const content = {
+      fact_id: "summary_signals",
+      observation: "The first image shows a row of balcony plants.",
+      meaning: "Saves were higher than on the same-format example.",
+    };
+    const summary = {
+      verdict: "As a photo post, saves were its strongest signal.",
+      insights: [content],
+      worked: [{ fact_id: content.fact_id, statement: content.observation }],
+      improve: [{ fact_id: content.fact_id, statement: "Put the three plants in the foreground." }],
+      next_test: "Put the three plants in the foreground.",
+      post_type: "save_driven" as const,
+    };
+    const pending = postWithUnavailableComparison(null, "lifetime", {
+      summary_sections: summary,
+      summary_status: "pending",
+    });
+    const ready = postWithUnavailableComparison(null, "lifetime", {
+      summary_sections: summary,
+      summary_status: "ready",
+    });
+    vi.mocked(getTrackedPost).mockResolvedValueOnce(pending);
+    vi.mocked(refreshTrackedPost).mockResolvedValueOnce(ready);
+
+    render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+
+    const diagnosis = await screen.findByText(summary.verdict);
+    expect(diagnosis.nextElementSibling).toHaveTextContent(`${content.observation} ${content.meaning}`);
+    expect(diagnosis.nextElementSibling?.nextElementSibling).toHaveTextContent(summary.next_test);
+    expect(screen.queryByText("Worked")).not.toBeInTheDocument();
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes an initially pending comparison once and starts polling after the POST returns", async () => {

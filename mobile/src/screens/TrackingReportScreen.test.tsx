@@ -146,6 +146,26 @@ const missingComparison = postWithUnavailableComparison(null, "lifetime", {
 });
 
 describe("TrackingReportScreen", () => {
+  it("shows the TikTok waiting message and metrics while the summary is unavailable", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-11-01T23:00:00Z"));
+    const post = tikTokPost("", {
+      summary_status: "waiting_24h",
+      summary_available_at: "2026-11-02T00:00:00Z",
+      summary_sections: null,
+      age_days: 0,
+    });
+    jest.mocked(getTikTokTrackedPost).mockResolvedValueOnce(post);
+    const view = await render(
+      <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
+    );
+
+    expect(view.getByText(/Your summary will be ready 24 hours/)).toBeTruthy();
+    expect(view.getByText((1200).toLocaleString())).toBeTruthy();
+    expect(view.queryByText("Usual range")).toBeNull();
+    expect(refreshTikTokTrackedPost).not.toHaveBeenCalled();
+  });
+
   it.each(["ready", "none"] as const)(
     "renders the %s TikTok comparison without refreshing or polling",
     async (status) => {
@@ -250,7 +270,9 @@ describe("TrackingReportScreen", () => {
       expect(view.getAllByText("Engagement")).toHaveLength(3);
       expect(view.getAllByText("Likes")).toHaveLength(3);
       expect(view.getAllByText(platform === "Instagram" ? "Reach" : "Views")).toHaveLength(3);
-      expect(view.getByText("Post 1").props.numberOfLines).toBe(2);
+      expect(view.getByText("Post 1")).toHaveProp("numberOfLines", 1);
+      expect(view.getByText("Post 1")).toHaveProp("ellipsizeMode", "tail");
+      expect(view.getAllByText("Likes")[1].parent?.parent).toHaveStyle({ marginTop: "auto" });
       expect(view.queryByText(/#cardtag/)).toBeNull();
       await fireEvent.press(view.getByText("Post 1"));
       expect(await view.findByText("#cardtag")).toBeTruthy();

@@ -19,6 +19,7 @@ from backend.services.instagram_feedback import (
     ComparisonFeedbackStatus,
     InstagramComparisonFeedback,
     InstagramSummarySections,
+    SummaryStatus,
 )
 from backend.services.tiktok import (
     TikTokServiceError,
@@ -44,6 +45,7 @@ from backend.services.tiktok_feedback import (
     COMMENT_MESSAGE,
     refresh_tiktok_feedback,
     tiktok_report_feedback,
+    tiktok_summary_gate,
     tiktok_usual_ranges,
 )
 from backend.storage.models import TikTokConnection
@@ -80,9 +82,10 @@ class TikTokRangeRow(BaseModel):
 class TikTokAnalysis(BaseModel):
     comparable: bool
     comparable_count: int
-    summary: str
-    summary_sections: InstagramSummarySections
-    summary_status: Literal["pending", "ready"]
+    summary: str | None
+    summary_sections: InstagramSummarySections | None
+    summary_status: SummaryStatus
+    summary_available_at: datetime | None
     comparison_feedback: InstagramComparisonFeedback | None
     comparison_feedback_status: ComparisonFeedbackStatus
     stands_out: list[TikTokRangeRow]
@@ -123,8 +126,23 @@ def _repository_error() -> HTTPException:
 
 
 def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict:
+    now = datetime.now(UTC)
+    eligible, available_at = tiktok_summary_gate(selected, now)
     peers = [item for item in items if item["id"] != selected["id"]]
-    ranges = tiktok_usual_ranges(selected, peers)
+    ranges = tiktok_usual_ranges(selected, peers) if eligible else []
+    if eligible:
+        feedback = tiktok_report_feedback(user_id, selected, items, ranges)
+    else:
+        summary_status: SummaryStatus = "none"
+        if available_at is not None:
+            summary_status = "waiting_24h" if now < available_at else "pending"
+        feedback = {
+            "summary": None,
+            "summary_sections": None,
+            "summary_status": summary_status,
+            "comparison_feedback": None,
+            "comparison_feedback_status": "none",
+        }
     published_at = selected.get("published_at")
     published = published_at if isinstance(published_at, datetime) else None
     if published and published.tzinfo is None:
@@ -132,11 +150,12 @@ def _tiktok_analysis(selected: dict, items: list[dict], *, user_id: str) -> dict
     return {
         "comparable": bool(ranges),
         "comparable_count": len(peers),
-        **tiktok_report_feedback(user_id, selected, items, ranges),
+        **feedback,
+        "summary_available_at": available_at,
         "stands_out": [row for row in ranges if row["status"] == "above"],
         "weaker": [row for row in ranges if row["status"] == "below"],
         "usual_ranges": ranges,
-        "age_days": max(0, (datetime.now(UTC) - published).days) if published else 0,
+        "age_days": max(0, (now - published).days) if published else 0,
         "media_format": "Video",
         "audience_comments": {
             "state": "unavailable",
@@ -516,7 +535,8 @@ def refresh_tracked_post(
         items = repository.tracked_posts(user.id, connection_id=connection_value.id)
         analysis = _tiktok_analysis(refreshed, items, user_id=user.id)
         if background_tasks is not None and (
-            analysis["summary_status"] == "pending" or analysis["comparison_feedback_status"] == "pending"
+            (analysis["summary_status"] == "pending" and analysis["summary_sections"] is not None)
+            or analysis["comparison_feedback_status"] == "pending"
         ):
             background_tasks.add_task(refresh_tiktok_feedback, user.id, tracked_id, retry_template_fallback=True)
         if background_tasks is not None:

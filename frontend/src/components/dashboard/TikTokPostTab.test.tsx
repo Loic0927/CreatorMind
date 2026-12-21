@@ -70,6 +70,54 @@ afterEach(() => {
 });
 
 describe("TikTokPostTab", () => {
+  it("waits for the 24-hour mark and refreshes stale metrics even after an early manual refresh", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-20T23:59:00Z"));
+    const availableAt = "2026-11-21T00:00:00Z";
+    const waiting = {
+      ...comparablePost,
+      views: 300,
+      analysis: {
+        ...comparablePost.analysis,
+        comparable: false,
+        summary: null,
+        summary_sections: null,
+        summary_status: "waiting_24h",
+        summary_available_at: availableAt,
+        usual_ranges: [],
+      },
+    } satisfies TikTokTrackedPost;
+    vi.mocked(getTikTokTrackedPost)
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce({
+        ...waiting,
+        analysis: { ...waiting.analysis, summary_status: "pending" },
+      });
+    vi.mocked(refreshTikTokTrackedPost).mockResolvedValueOnce(waiting).mockResolvedValueOnce(comparablePost);
+
+    await act(async () => {
+      render(<TikTokPostTab session={session} trackedId="tracked" onBack={() => {}} />);
+    });
+    expect(screen.getByText(/Your summary will be ready 24 hours/)).toBeInTheDocument();
+    expect(screen.getByText("300")).toBeInTheDocument();
+    expect(screen.queryByText(comparablePost.analysis.summary)).not.toBeInTheDocument();
+    expect(screen.queryByText("Usual range")).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
+    expect(screen.getByText(/Your summary will be ready 24 hours/)).toBeInTheDocument();
+    expect(getTikTokTrackedPost).toHaveBeenCalledTimes(1);
+    expect(refreshTikTokTrackedPost).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(getTikTokTrackedPost).toHaveBeenCalledTimes(2);
+    expect(refreshTikTokTrackedPost).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(comparablePost.analysis.summary)).toBeInTheDocument();
+    expect(screen.getByText("Usual range")).toBeInTheDocument();
+  });
+
   it.each(["ready", "none"] as const)(
     "renders the %s comparison state without refreshing or polling",
     async (status) => {

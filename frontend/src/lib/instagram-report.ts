@@ -28,7 +28,8 @@ export function comparisonUnavailableMessage(analysis?: PostAnalysisView) {
   return `Comparison needs at least ${required} other analyzed posts in the same format.`;
 }
 
-export function summaryWaitingMessage(availableAt: string) {
+export function summaryWaitingMessage(availableAt?: string | null) {
+  if (!availableAt) return "Your summary needs data collected at least 24 hours after this post was published.";
   const localTime = new Date(availableAt).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
@@ -82,6 +83,7 @@ export function useAnalysisReport<T extends AnalyzedPost>(
         return post;
       },
       poll: () => load(id),
+      refreshWhenAvailable: () => refreshPost(id),
       refreshPendingFeedback: activeRequest?.refresh
         ? undefined
         : () => {
@@ -92,10 +94,12 @@ export function useAnalysisReport<T extends AnalyzedPost>(
             return response;
           },
       onPending: (post) => {
+        const analysis = post.analysis;
         if (
-          "video_id" in post &&
-          post.analysis?.summary_status === "ready" &&
-          post.analysis.comparison_feedback_status === "pending"
+          analysis?.comparison_feedback_status === "ready" ||
+          ("video_id" in post &&
+            analysis?.summary_status === "ready" &&
+            analysis.comparison_feedback_status === "pending")
         ) {
           partialPost = post;
         }
@@ -132,6 +136,7 @@ const analysisTimeout = 5 * 60_000;
 function scheduleFeedbackRefresh<T extends AnalyzedPost>({
   request,
   poll,
+  refreshWhenAvailable,
   refreshPendingFeedback,
   onPending,
   onReady,
@@ -139,6 +144,7 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
 }: {
   request: () => Promise<T>;
   poll: () => Promise<T>;
+  refreshWhenAvailable: () => Promise<T>;
   refreshPendingFeedback?: () => Promise<T>;
   onPending: (post: T) => void;
   onReady: (post: T) => void;
@@ -172,12 +178,12 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
         const analysis = post.analysis;
         const summaryPending = analysis?.summary_status === "pending";
         const comparisonPending = analysis?.comparison_feedback_status === "pending";
+        const summaryNeedsRefresh =
+          summaryPending &&
+          ("video_id" in post || analysis?.summary_sections?.insights[0]?.fact_id === "summary_signals");
         if (!analysis || summaryPending || comparisonPending) {
           onPending(post);
-          if (
-            refreshFeedback &&
-            ((analysis?.summary_status === "ready" && comparisonPending) || ("video_id" in post && summaryPending))
-          ) {
+          if (refreshFeedback && ((analysis?.summary_status === "ready" && comparisonPending) || summaryNeedsRefresh)) {
             check(refreshFeedback);
             return;
           }
@@ -187,11 +193,11 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
 
         clearTimeout(deadline);
         onReady(post);
-        if (analysis.summary_status === "waiting_24h") {
+        if (analysis.summary_status === "waiting_24h" && analysis.summary_available_at) {
           const delay = Math.max(30_000, Date.parse(analysis.summary_available_at) - Date.now());
           nextPoll = setTimeout(() => {
             startDeadline();
-            check(poll);
+            check(poll, "video_id" in post ? refreshWhenAvailable : undefined);
           }, delay);
         }
       })

@@ -6,6 +6,7 @@ from threading import Lock
 
 from backend.auth import get_account_context, has_ai_processing_consent
 from backend.services import post_diagnosis
+from backend.services.account_insights import POST_MATURITY_AGE
 from backend.services.feedback import _aware, _fact, _hash
 from backend.services.instagram_feedback import (
     MEDIA_ANALYSIS_PROMPT_VERSION,
@@ -28,6 +29,7 @@ from backend.services.instagram_feedback import (
     summary_template,
 )
 from backend.services.media_inputs import load_tiktok_cover, tiktok_cover_path
+from backend.services.post_summary import summary_signals
 from backend.storage.content_repository import get_content_repository
 from backend.storage.tiktok_repository import get_tiktok_repository
 
@@ -38,6 +40,15 @@ _FEEDBACK_RUNNING: set[tuple[str, str]] = set()
 
 
 _TIKTOK_ANALYSIS_METRICS = ("views", "likes", "engagement_rate", "shares", "comments")
+
+
+def tiktok_summary_gate(post: dict, now: datetime) -> tuple[bool, datetime | None]:
+    published = post.get("published_at")
+    if published is None:
+        return False, None
+    available_at = _aware(published).astimezone(UTC) + POST_MATURITY_AGE
+    captured = post.get("metrics_updated_at")
+    return now >= available_at and captured is not None and _aware(captured) >= available_at, available_at
 
 
 def tiktok_usual_ranges(selected: dict, peers: list[dict]) -> list[dict]:
@@ -112,14 +123,31 @@ def _summary_facts(post: dict, context: str, items: list[dict], media: dict | No
         f"{metric}_per_view_pct": _percentage(metrics[metric], metrics["views"])
         for metric in ("likes", "comments", "shares")
     }
+    context_facts = post_context_facts(post.get("caption") or "", context)
+    media = media or _unavailable_media_fact("cover_pending")
+    now = datetime.now(UTC)
+    focus = summary_signals(
+        "tiktok",
+        "VIDEO",
+        post,
+        (
+            (item.get("caption") or "", item)
+            for item in items
+            if item["id"] != post["id"] and tiktok_summary_gate(item, now)[0]
+        ),
+        context_facts,
+        media,
+        comparison_basis="lifetime",
+    )
     return [
         _fact("post_metrics", "post_metrics", {**metrics, "age_hours": age_hours, "platform": "tiktok"}, "", True),
         *_history_facts(post, items),
         _fact("metric_ratios", "metric_ratios", ratios, "", any(value is not None for value in ratios.values())),
         *diagnostic_facts(metrics, tiktok=True, duration_seconds=post.get("duration_seconds")),
-        *post_context_facts(post.get("caption") or "", context),
-        media or _unavailable_media_fact("cover_pending"),
+        *context_facts,
+        media,
         _comments_fact(metrics["comments"]),
+        focus,
     ]
 
 
@@ -153,12 +181,18 @@ def tiktok_report_feedback(user_id: str, post: dict, items: list[dict], ranges: 
     summary, pending = _saved_summary(user_id, post, items, context, consented)
     comparison: InstagramComparisonFeedback | None = None
     comparison_status: ComparisonFeedbackStatus = "none"
-    if not pending and ranges:
+    if ranges:
         facts = _comparison_facts(post, ranges, summary, context)
         comparison = cached_tiktok_comparison(user_id, post["id"], facts, consented)
-        comparison_status = "ready" if comparison else "pending"
+        comparison_status = "ready" if comparison else "none" if pending else "pending"
     return {
-        "summary": " ".join([summary.verdict, *(item.observation for item in summary.insights)]),
+        "summary": "\n\n".join(
+            [
+                summary.verdict,
+                " ".join(f"{item.observation} {item.meaning}" for item in summary.insights),
+                summary.next_test,
+            ]
+        ),
         "summary_sections": summary.model_dump(),
         "summary_status": "pending" if pending else "ready",
         "comparison_feedback": comparison.model_dump() if comparison else None,
@@ -196,15 +230,16 @@ def refresh_tiktok_feedback(user_id: str, tracked_id: str, *, retry_template_fal
             return
         _FEEDBACK_RUNNING.add(key)
     try:
-        consented = has_ai_processing_consent(user_id)
         repository = get_tiktok_repository()
         connection = repository.get_connection(user_id)
         if connection is None or connection.status != "connected":
             return
         items = repository.tracked_posts(user_id, connection_id=connection.id)
         post = next((item for item in items if item["id"] == tracked_id), None)
-        if not post:
+        if post is None or not tiktok_summary_gate(post, datetime.now(UTC))[0]:
             return
+
+        consented = has_ai_processing_consent(user_id)
 
         def load_cover():
             nonlocal post

@@ -145,7 +145,7 @@ def _seed_instagram_post(client, monkeypatch):
 
 def _seed_tiktok_post(client, monkeypatch):
     auth.set_ai_processing_consent(USER.id, True)
-    video = {"id": "tt-post", "title": "Saved TikTok", "view_count": 100, "like_count": 8}
+    video = {"id": "tt-post", "title": "Saved TikTok", "create_time": 1_700_000_000, "view_count": 100, "like_count": 8}
     monkeypatch.setattr(tiktok_api, "fetch_user_videos", lambda _: [video])
     monkeypatch.setattr(tiktok_api, "fetch_videos_by_ids", lambda *_: [video])
     tracked = client.post("/api/tiktok/tracked", json={"video_id": video["id"]})

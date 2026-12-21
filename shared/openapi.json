@@ -1791,16 +1791,44 @@
             "type": "array"
           },
           "summary": {
-            "title": "Summary",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_available_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Available At"
           },
           "summary_sections": {
-            "$ref": "#/components/schemas/InstagramSummarySections"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramSummarySections"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary_status": {
             "enum": [
+              "waiting_24h",
               "pending",
-              "ready"
+              "ready",
+              "none"
             ],
             "title": "Summary Status",
             "type": "string"
@@ -1826,6 +1854,7 @@
           "summary",
           "summary_sections",
           "summary_status",
+          "summary_available_at",
           "comparison_feedback",
           "comparison_feedback_status",
           "stands_out",

@@ -79,6 +79,17 @@ const postTypeLabels = {
 } satisfies Record<InstagramSummarySections["post_type"], string | null>;
 
 export function PostSummarySections({ summary }: { summary: InstagramSummarySections }) {
+  const content = summary.insights[0];
+  if (content?.fact_id === "summary_signals") {
+    return (
+      <>
+        <FeedbackBlock value={summary.verdict} highlighted />
+        <FeedbackBlock value={`${content.observation} ${content.meaning}`} />
+        <FeedbackBlock value={summary.next_test} />
+      </>
+    );
+  }
+
   const postType = postTypeLabels[summary.post_type];
   return (
     <>

@@ -140,7 +140,10 @@ export function AnalyzeTab({
 
   const analysis = post?.analysis;
   const summary = analysis?.summary_sections;
-  const comparison = analysis?.summary_status === "ready" ? analysis.comparison_feedback : null;
+  const comparison =
+    analysis?.summary_status === "ready" || analysis?.comparison_feedback_status === "ready"
+      ? analysis.comparison_feedback
+      : null;
 
   if (!selectedId) {
     return (
@@ -152,8 +155,8 @@ export function AnalyzeTab({
         ) : platform === "TikTok" && tikTokPosts.length ? (
           <div className="grid gap-5 md:grid-cols-2">
             {tikTokPosts.map((item) => (
-              <button key={item.id} onClick={() => onOpen?.(`tiktok:${item.id}`)} className="text-left">
-                <div className="h-full rounded-3xl border border-line bg-surface p-5 shadow-soft md:p-6">
+              <button key={item.id} onClick={() => onOpen?.(`tiktok:${item.id}`)} className="min-w-0 text-left">
+                <div className="flex h-full flex-col rounded-3xl border border-line bg-surface p-5 shadow-soft md:p-6">
                   {item.thumbnail_url ? (
                     <img
                       alt="TikTok post"
@@ -163,10 +166,8 @@ export function AnalyzeTab({
                   ) : (
                     <div className="mb-4 aspect-video w-full rounded-2xl bg-selected" />
                   )}
-                  <p className="line-clamp-2 break-words font-bold">
-                    {splitPostCaption(item.caption).caption || "TikTok post"}
-                  </p>
-                  <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
+                  <p className="truncate font-bold">{splitPostCaption(item.caption).caption || "TikTok post"}</p>
+                  <div className="mt-auto grid grid-cols-3 gap-2 pt-5 text-sm">
                     <Metric label="Likes" value={item.likes ?? undefined} />
                     <Metric label="Views" value={item.views ?? undefined} />
                     <Metric
@@ -183,8 +184,8 @@ export function AnalyzeTab({
         ) : posts.length ? (
           <div className="grid gap-5 md:grid-cols-2">
             {posts.map((item) => (
-              <button key={item.tracking.id} onClick={() => choose(item.tracking.id)} className="text-left">
-                <div className="h-full rounded-3xl border border-line bg-surface p-5 shadow-soft md:p-6">
+              <button key={item.tracking.id} onClick={() => choose(item.tracking.id)} className="min-w-0 text-left">
+                <div className="flex h-full flex-col rounded-3xl border border-line bg-surface p-5 shadow-soft md:p-6">
                   {cover(item) ? (
                     <img
                       alt="Instagram post"
@@ -194,10 +195,10 @@ export function AnalyzeTab({
                   ) : (
                     <div className="mb-4 aspect-video w-full rounded-2xl bg-selected" />
                   )}
-                  <p className="line-clamp-2 break-words font-bold">
+                  <p className="truncate font-bold">
                     {splitPostCaption(item.media.caption).caption || "Instagram post"}
                   </p>
-                  <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
+                  <div className="mt-auto grid grid-cols-3 gap-2 pt-5 text-sm">
                     <Metric label="Likes" value={item.latest?.likes} />
                     <Metric label="Reach" value={item.latest?.reach} />
                     <Metric

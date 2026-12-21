@@ -1380,13 +1380,15 @@ export interface components {
             /** Stands Out */
             stands_out: components["schemas"]["TikTokRangeRow"][];
             /** Summary */
-            summary: string;
-            summary_sections: components["schemas"]["InstagramSummarySections"];
+            summary: string | null;
+            /** Summary Available At */
+            summary_available_at: string | null;
+            summary_sections: components["schemas"]["InstagramSummarySections"] | null;
             /**
              * Summary Status
              * @enum {string}
              */
-            summary_status: "pending" | "ready";
+            summary_status: "waiting_24h" | "pending" | "ready" | "none";
             /** Usual Ranges */
             usual_ranges: components["schemas"]["TikTokRangeRow"][];
             /** Weaker */

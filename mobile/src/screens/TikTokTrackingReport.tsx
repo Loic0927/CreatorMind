@@ -7,7 +7,7 @@ import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavi
 import { parseSummary, SummarySections } from "../lib/summary";
 import { FeedbackBlock, PostComparisonFeedback, PostSummarySections } from "../components/PostSummarySections";
 import { PostCaption } from "../components/PostCaption";
-import { useAnalysisReport } from "../lib/instagram-report";
+import { summaryWaitingMessage, useAnalysisReport } from "../lib/instagram-report";
 import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost } from "../services/api";
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
@@ -79,6 +79,7 @@ export function TikTokTrackingReport({
   };
 
   const analysis = post?.analysis;
+  const waitingForSummary = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
   if (!postId) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -160,9 +161,11 @@ export function TikTokTrackingReport({
               <Headline label="Engagement" value={rate(post.engagement_rate)} />
             </View>
           </View>
-          {analysis?.summary_sections || analysis?.summary ? (
+          {analysis && (waitingForSummary || analysis.summary_sections || analysis.summary) ? (
             <Card title="Summary">
-              {analysis.summary_sections ? (
+              {waitingForSummary ? (
+                <Text style={styles.muted}>{summaryWaitingMessage(analysis.summary_available_at)}</Text>
+              ) : analysis.summary_sections ? (
                 <PostSummarySections summary={analysis.summary_sections} />
               ) : summarySections ? (
                 <Summary section={summarySections} />
@@ -183,11 +186,11 @@ export function TikTokTrackingReport({
                 ))}
               </Card>
             </>
-          ) : (
+          ) : !waitingForSummary ? (
             <Card>
               <Text style={styles.muted}>Track at least two other TikTok posts to compare their usual ranges.</Text>
             </Card>
-          )}
+          ) : null}
           {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
             <PostComparisonFeedback comparison={analysis.comparison_feedback} />
           ) : pending && analysis?.comparison_feedback_status === "pending" ? (

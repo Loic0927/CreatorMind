@@ -666,6 +666,16 @@ class _CacheContent:
         self.caches[entry.user_id, entry.cache_key] = entry
 
 
+def _api_summary_hash(item, items, now):
+    facts = instagram_feedback.build_summary_facts(item, "", {}, items=items, now=now)
+    return instagram_feedback._sections_input_hash(
+        instagram_feedback._summary_prompt_facts(facts),
+        instagram_feedback.SUMMARY_PROMPT_VERSION,
+        True,
+        snapshot_identity=(item["latest"].id,),
+    )
+
+
 def test_tracked_detail_counts_ready_mature_peers_and_unlocks_at_six(monkeypatch):
     now = datetime(2026, 12, 8, tzinfo=UTC)
 
@@ -675,6 +685,8 @@ def test_tracked_detail_counts_ready_mature_peers_and_unlocks_at_six(monkeypatch
             return now
 
     monkeypatch.setattr(instagram_api, "datetime", FixedDateTime)
+    monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(instagram_feedback, "get_account_context", lambda _: "")
     items = [_api_item(str(index), now, views=100 + index) for index in range(9)]
     for index, item in enumerate(items):
         item["media"].media_type = "VIDEO" if index % 2 else "REELS"
@@ -700,6 +712,7 @@ def test_tracked_detail_counts_ready_mature_peers_and_unlocks_at_six(monkeypatch
                 prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION,
                 provider="template",
                 model_name=instagram_feedback.CONSENTED_TEMPLATE_MODEL,
+                input_hash=_api_summary_hash(item, items, now),
                 facts_json=[{"id": "snapshot_identity", "evidence": {"snapshot_ids": [item["latest"].id]}}],
             )
             for item in items
@@ -773,6 +786,7 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
                 prompt_version=instagram_feedback.SUMMARY_PROMPT_VERSION,
                 provider="template",
                 model_name=instagram_feedback.CONSENTED_TEMPLATE_MODEL,
+                input_hash=_api_summary_hash(item, [item], now),
                 facts_json=[{"id": "snapshot_identity", "evidence": {"snapshot_ids": [item["latest"].id]}}],
             ),
             ("user-1", "audience:tracked-one"): SimpleNamespace(text="Stored audience summary."),
@@ -794,6 +808,7 @@ def test_tracked_detail_reads_cached_text_in_bulk_without_generation_or_download
 
     monkeypatch.setattr(instagram_api, "stored_connection", lambda user_id: account)
     monkeypatch.setattr(instagram_api, "has_ai_processing_consent", lambda _: True)
+    monkeypatch.setattr(instagram_feedback, "get_account_context", lambda _: "")
     monkeypatch.setattr(instagram_api, "get_content_repository", lambda: content)
     monkeypatch.setattr(instagram_api, "load_tracked_items", load)
     monkeypatch.setattr(instagram_api, "instagram_comment_ingestion_enabled", lambda *args: True)

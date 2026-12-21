@@ -72,6 +72,19 @@ export function FeedbackBlock({
 }
 
 export function PostSummarySections({ summary }: { summary: InstagramSummarySections }) {
+  const content = summary.insights[0];
+  if (content?.fact_id === "summary_signals") {
+    return (
+      <div className="mt-3 space-y-3 text-sm text-ink">
+        <p className={`${blockClass} bg-selected font-semibold`}>{summary.verdict}</p>
+        <p className={`${blockClass} bg-subtle`}>
+          {content.observation} {content.meaning}
+        </p>
+        <p className={`${blockClass} bg-subtle`}>{summary.next_test}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="mt-3 space-y-3">
       <p className={`${blockClass} bg-selected text-sm font-semibold text-ink`}>{summary.verdict}</p>

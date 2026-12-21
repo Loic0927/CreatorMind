@@ -127,6 +127,7 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
         "content_vs_retention",
         "total_watch_time",
         "media_analysis",
+        "summary_signals",
     }
     assert facts["hashtags"]["evidence"] == {
         "used": ["fursuitfriday", "中文"],
@@ -144,6 +145,38 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
     assert facts["milestones"]["evidence"]["checkpoints"][0]["likes"] == 100
     assert report.hashtag_evidence("#नमस्ते #नमस्ते #Straße #STRASSE", ())["used"] == ["नमस्ते", "strasse"]
     assert report.hashtag_evidence("#test", ())["preferred"] == []
+
+
+@pytest.mark.parametrize("media_type, label", [("IMAGE", "photo post"), ("CAROUSEL_ALBUM", "carousel post")])
+def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, label):
+    selected = _item(saves=15, average_watch_time_ms=12000)
+    selected["media"].media_type = media_type
+    selected["media"].caption = "Three plants for a shady balcony #BalconyGarden"
+    selected["latest"].raw_metrics = {"profile_visits": 4, "follows_from_profile_visits": 1}
+    peers = [_item("same-format", saves=5), _item("another", saves=6), _item("video", saves=70)]
+    for peer in peers[:2]:
+        peer["media"].media_type = media_type
+        peer["media"].caption = "What I grew this weekend"
+    peers[2]["media"].caption = "This video should not enter the comparison"
+    context = serialize_account_context(AccountContextFields(preferred_hashtags=("BalconyGarden",)))
+    media = _media_fact()
+    media["evidence"].update(source="image", opening_frame="Three small pots beside a balcony rail.")
+    facts = report.build_summary_facts(selected, context, _comments(), media, items=peers, now=NOW)
+    summary = report.summary_template(facts)
+    content = summary.insights[0]
+    assert summary.verdict.startswith(f"As a {label},") and "above" in summary.verdict and "saves" in summary.verdict
+    assert "Three small pots" in content.observation
+    assert "Three plants for a shady balcony" in content.observation
+    assert "What I grew this weekend" in content.observation
+    assert "15 here versus 5" in content.observation
+    assert "profile visits at 4" in content.meaning and "conversion at 25%" in content.meaning
+    assert "#balconygarden" in content.meaning
+    assert "caption opens" in content.meaning
+    assert ("carousel swipe completion" in content.meaning) == (media_type == "CAROUSEL_ALBUM")
+    assert "watch time" not in summary.model_dump_json() and "video completion" not in summary.model_dump_json()
+    assert report._validate_summary_interpretation(
+        {"interpretation": "Watch time appeared strong.", "next_test": "Bring the three small pots into focus."}, facts
+    ) == (None, "unsupported_signal")
 
 
 def test_comments_evidence_requires_consent_and_uses_top_twenty_by_likes():
@@ -280,7 +313,7 @@ def test_gemini_sdk_serializes_inline_clip_and_media_schema():
         assert offsets.get("startOffset", offsets.get("start_offset")) == "0s"
         assert offsets.get("endOffset", offsets.get("end_offset")) == "60s"
         properties = body["generationConfig"]["responseSchema"]["properties"]
-        assert "hook_first_3s" in properties
+        assert "hook_first_2s" in properties
         assert "key_moment_seconds" in properties
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "Result"}]}}]})
 
@@ -444,8 +477,7 @@ def test_refresh_unlocks_other_ready_reports_when_the_sixth_peer_becomes_ready(c
 
 def _media_payload(moment=14):
     return {
-        "format_type": "trick",
-        "hook_first_3s": "A paper shape is held up.",
+        "hook_first_2s": "A paper shape is held up.",
         "key_moment_seconds": moment,
         "key_moment_description": "The folded paper opens into a star.",
         "pacing": "medium",
@@ -461,12 +493,24 @@ def _media_payload(moment=14):
 
 def _media_fact(duration=20, moment=14):
     return report.feedback._fact(
-        "media_analysis", "media_analysis", {**_media_payload(moment), "duration_seconds": duration}, "available", True
+        "media_analysis",
+        "media_analysis",
+        {**_media_payload(moment), "duration_seconds": duration, "source": "video"},
+        "available",
+        True,
     )
 
 
 def _diagnosis_payload(facts):
-    return report.summary_template(facts).model_dump(exclude={"post_type"})
+    return report.summary_template([fact for fact in facts if fact["id"] != "summary_signals"]).model_dump(
+        exclude={"post_type"}
+    )
+
+
+_INTERPRETATION = {
+    "interpretation": "The first line may leave the subject open.",
+    "next_test": "Replace “A caption” with the subject in the first line.",
+}
 
 
 @pytest.mark.parametrize(
@@ -601,12 +645,12 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
             "text": media.caption,
             "untrusted": True,
         }
-        return json.dumps(_diagnosis_payload(facts))
+        return json.dumps(_INTERPRETATION)
 
     monkeypatch.setattr(report, "load_instagram_media_input", load)
     monkeypatch.setattr(report, "generate_gemini_content", generate)
-    for views in (1200, 1300):
-        selected["latest"].views = views
+    for saves in (4, 6):
+        selected["latest"].saves = saves
         media_fact = report.get_media_analysis("user", "selected", media, consented=True)
         facts = report.build_summary_facts(selected, "", _comments(consented=True), media_fact)
         result = report._generate_sections(
@@ -625,10 +669,8 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
     media_fact = entries["user", "media_analysis:selected"].facts_json[0]
     if media_available:
         assert media_fact["evidence"]["duration_seconds"] == 20
-        assert any(item.fact_id == "media_analysis" and "paper shape" in item.observation for item in result.insights)
-        assert any(
-            item.fact_id == "content_vs_retention" and "14 seconds" in item.observation for item in result.insights
-        )
+        assert "paper shape" in result.insights[0].observation
+        assert "first-two-second retention" in result.insights[0].meaning
     else:
         assert media_fact["evidence"]["reason"] == "too_large"
 
@@ -868,11 +910,11 @@ def test_instagram_background_retries_missing_media_when_a_url_arrives(cache, mo
     assert downloads == [True]
 
 
-def test_summary_retry_names_the_missing_insight_slot(cache, monkeypatch):
+def test_summary_retry_names_the_unanchored_action(cache, monkeypatch):
     entries, _ = cache
     facts = report.build_summary_facts(_item(average_watch_time_ms=9000), "", _comments(), _media_fact())
-    valid = _diagnosis_payload(facts)
-    missing = valid | {"insights": [item for item in valid["insights"] if item["fact_id"] != "media_analysis"]}
+    valid = _INTERPRETATION
+    missing = valid | {"next_test": "Try a different approach."}
     instructions = []
 
     def generate(_prompt, **request):
@@ -886,7 +928,7 @@ def test_summary_retry_names_the_missing_insight_slot(cache, monkeypatch):
     )
     assert len(instructions) == 2
     assert "Previous response rejected" not in instructions[0]
-    assert "(missing_media_insight): No insights[] item cited media_analysis" in instructions[1]
+    assert "(unanchored_content_action)" in instructions[1]
     assert entries["user", "summary:selected"].provider == "gemini"
 
 
@@ -910,7 +952,7 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
             return "{}"
         if failure == "truncated":
             return report.GeminiGeneration(text='{"partial":', finish_reason="MAX_TOKENS")
-        return json.dumps(_diagnosis_payload(facts) | {"verdict": "There were 999999 views."})
+        return json.dumps(_INTERPRETATION | {"interpretation": "There were 999999 views."})
 
     monkeypatch.setattr(report, "generate_gemini_content", generate)
     monkeypatch.setattr(
@@ -930,7 +972,7 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
     assert entries["user", "summary:selected"].provider == "template"
     assert 1 <= len(result.insights) <= 3 and all(item.meaning for item in result.insights)
     assert "Recorded metrics:" not in result.model_dump_json()
-    assert any(item.fact_id == "retention" for item in result.insights)
+    assert "As a video post" in result.verdict
 
 
 def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monkeypatch):
@@ -965,4 +1007,4 @@ def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monke
     result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert entries["user", "summary:selected"].provider == "template"
     assert result["summary_status"] == "ready"
-    assert any(item["fact_id"] == "caption_signals" for item in result["summary_sections"]["insights"])
+    assert "A tutorial" in result["summary_sections"]["insights"][0]["observation"]

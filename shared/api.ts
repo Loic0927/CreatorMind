@@ -65,9 +65,10 @@ export type TikTokAnalysisRow = {
 export type TikTokPostAnalysis = {
   comparable: boolean;
   comparable_count: number;
-  summary: string;
-  summary_sections?: InstagramSummarySections;
-  summary_status?: "pending" | "ready";
+  summary: Schemas["TikTokAnalysis"]["summary"];
+  summary_sections?: Schemas["TikTokAnalysis"]["summary_sections"];
+  summary_status?: Schemas["TikTokAnalysis"]["summary_status"];
+  summary_available_at?: Schemas["TikTokAnalysis"]["summary_available_at"];
   comparison_feedback?: Schemas["TikTokAnalysis"]["comparison_feedback"];
   comparison_feedback_status?: Schemas["TikTokAnalysis"]["comparison_feedback_status"];
   stands_out: TikTokAnalysisRow[];

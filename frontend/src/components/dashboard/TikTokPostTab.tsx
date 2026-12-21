@@ -8,7 +8,7 @@ import { LoadingState } from "@/components/dashboard/LoadingState";
 import { AnalysisPostMeta, FindingsGrid, Headline, UsualRangeCard } from "@/components/dashboard/AnalysisParts";
 import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import { PostCaption } from "@/components/dashboard/PostCaption";
-import { useAnalysisReport } from "@/lib/instagram-report";
+import { summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -33,6 +33,7 @@ export function TikTokPostTab({
   const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(session, id), [session]);
   const { post, error, pending, cooldown, refresh, retry } = useAnalysisReport(trackedId, load, refreshPost);
   const analysis = post?.analysis;
+  const waitingForSummary = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
 
   return (
     <section className="mx-auto w-full max-w-[720px]">
@@ -92,10 +93,14 @@ export function TikTokPostTab({
               <Headline label="Engagement" value={formatRate(post.engagement_rate)} />
             </div>
           </Card>
-          {analysis?.summary_sections || analysis?.summary ? (
+          {analysis && (waitingForSummary || analysis.summary_sections || analysis.summary) ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              {analysis.summary_sections ? (
+              {waitingForSummary ? (
+                <p className="mt-3 text-[15px] leading-5 text-muted">
+                  {summaryWaitingMessage(analysis.summary_available_at)}
+                </p>
+              ) : analysis.summary_sections ? (
                 <PostSummarySections summary={analysis.summary_sections} />
               ) : (
                 <p className="mt-3 text-[15px] leading-5 text-ink">{analysis.summary}</p>
@@ -107,11 +112,11 @@ export function TikTokPostTab({
               <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} labels={metricLabels} />
               <UsualRangeCard rows={analysis.usual_ranges} labels={metricLabels} />
             </>
-          ) : (
+          ) : !waitingForSummary ? (
             <Card>
               <p className="text-sm text-muted">Track at least two other TikTok posts to compare their usual ranges.</p>
             </Card>
-          )}
+          ) : null}
           {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
             <PostComparisonFeedback comparison={analysis.comparison_feedback} />
           ) : pending && analysis?.comparison_feedback_status === "pending" ? (
