@@ -141,6 +141,13 @@ describe("AnalyzeTab", () => {
       comparable: true,
       summary_status: "waiting_24h",
       summary_available_at: availableAt,
+      media_format: "Reel",
+      video_watch: {
+        average_watch_seconds: 18,
+        duration_seconds: 30,
+        estimated_watch_pct: 60,
+        includes_replays: false,
+      },
       usual_ranges: [
         {
           metric: "views",
@@ -172,6 +179,7 @@ describe("AnalyzeTab", () => {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: "Refresh metrics" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Avg. watch / Completion (est.)")).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(999));
     expect(getTrackedPost).toHaveBeenCalledTimes(1);
     expect(refreshTrackedPost).not.toHaveBeenCalled();
@@ -179,6 +187,8 @@ describe("AnalyzeTab", () => {
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Reach")).toBeInTheDocument();
+    expect(screen.getByText("Avg. watch / Completion (est.)")).toBeInTheDocument();
+    expect(screen.getByText("18 s / 30 s · 60%")).toBeInTheDocument();
     expect(screen.getByText("Usual range")).toBeInTheDocument();
     expect(screen.getByText("How this post compares")).toBeInTheDocument();
     expect(screen.getByText("Audience comments")).toBeInTheDocument();

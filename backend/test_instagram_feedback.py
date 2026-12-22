@@ -128,6 +128,7 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
         "total_watch_time",
         "media_analysis",
         "summary_signals",
+        "video_watch",
     }
     assert facts["hashtags"]["evidence"] == {
         "used": ["fursuitfriday", "中文"],
@@ -165,6 +166,7 @@ def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, la
     media["evidence"].update(source="image", opening_frame="Three small pots beside a balcony rail.")
     facts = report.build_summary_facts(selected, context, _comments(), media, items=peers, now=NOW)
     summary = report.summary_template(facts)
+    assert report._find(facts, "video_watch") is None
     content = summary.insights[0]
     assert summary.verdict == f"This {label}’s save rate was above the same-format median (1.5% vs 0.55% of reach)."
     assert "Three small pots" in content.observation
@@ -386,6 +388,78 @@ def cache(monkeypatch):
     monkeypatch.setattr(report, "get_content_repository", lambda: repo)
     monkeypatch.setattr(report.feedback, "get_content_repository", lambda: repo)
     return entries, repo
+
+
+@pytest.mark.parametrize(
+    ("metrics", "duration", "average", "ratio", "replays"),
+    [
+        ({"average_watch_time_ms": 18_000, "total_watch_time_ms": 120_000, "views": 5}, 30, 18, 60, False),
+        ({"total_watch_time_ms": 90_000, "views": 5}, 30, 18, 60, False),
+        ({"average_watch_time_ms": 37_500}, 30, 37.5, 125, True),
+        ({"average_watch_time_ms": 30_001}, 30, 30.001, 100.0033333333, True),
+        ({"average_watch_time_ms": 0, "total_watch_time_ms": 90_000, "views": 5}, 30, 0, 0, False),
+        ({"total_watch_time_ms": 90_000, "views": 0}, 30, None, None, False),
+        ({"average_watch_time_ms": 18_000}, None, 18, None, False),
+    ],
+)
+def test_estimated_video_watch_uses_native_average_then_total_per_view(metrics, duration, average, ratio, replays):
+    result = report.estimate_instagram_video_watch(metrics, duration)
+    assert result.average_watch_seconds == average
+    assert result.duration_seconds == duration
+    assert result.estimated_watch_pct == (pytest.approx(ratio) if ratio is not None else None)
+    assert result.includes_replays is replays
+
+
+def test_report_uses_cached_video_durations_for_a_same_format_median(cache, monkeypatch):
+    entries, repository = cache
+    selected = _item(average_watch_time_ms=9_000, saves=100)
+    peer = _item("peer", average_watch_time_ms=12_000)
+    fallback_peer = _item("fallback-peer", average_watch_time_ms=None, total_watch_time_ms=90_000, views=5)
+    photo = _item("photo", average_watch_time_ms=60_000)
+    for item in (selected, peer, fallback_peer):
+        item["media"].media_type = "REELS"
+    photo["media"].media_type = "IMAGE"
+    items = [selected, peer, fallback_peer, photo]
+    selected_observation = _media_fact(duration=30)
+    selected_observation["evidence"]["topic_clear_by_seconds"] = 3
+    fallback_observation = report._unavailable_media_fact("timeout")
+    fallback_observation["evidence"]["duration_seconds"] = 30
+    for item, fact in zip(
+        items,
+        (selected_observation, _media_fact(duration=30), fallback_observation, _media_fact(duration=30)),
+        strict=True,
+    ):
+        valid, failed = report._instagram_media_hashes(item["media"])
+        entries["user", f"media_analysis:{item['tracking'].id}"] = SimpleNamespace(
+            prompt_version=report.MEDIA_ANALYSIS_PROMPT_VERSION,
+            input_hash=valid if fact["qualifies"] else failed,
+            facts_json=[fact],
+        )
+    monkeypatch.setattr(report, "get_account_context", lambda _: "")
+    monkeypatch.setattr(report, "load_instagram_media_input", lambda *_args, **_kw: pytest.fail("GET downloaded video"))
+    analysis = build_post_analysis(selected, [], summary=None, audience_comments={}, now=NOW)
+    result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW, items=items)
+
+    assert result["video_watch"] == {
+        "average_watch_seconds": 9,
+        "duration_seconds": 30,
+        "estimated_watch_pct": 30,
+        "includes_replays": False,
+    }
+    summary = result["summary_sections"]
+    assert "estimated average watch ratio was below the same-format median (30% vs 50%)" in summary["verdict"]
+    detail = summary["insights"][0]
+    assert "first two seconds" in detail["observation"] and "paper shape" in detail["observation"]
+    assert "late subject cue" in detail["meaning"]
+    assert "first frame" in summary["next_test"]
+    facts = report.build_summary_facts(selected, "", _comments(), selected_observation)
+    assert report._validate_summary_interpretation(
+        {"interpretation": "The opening shows measured retention.", "next_test": "Preview the paper shape."}, facts
+    ) == (None, "unsupported_signal")
+
+    photo_report = report.report_feedback(repository, "user", "photo", photo, analysis, True, NOW, items=items)
+    assert "video_watch" not in photo_report
+    assert "watch ratio" not in json.dumps(photo_report["summary_sections"])
 
 
 @pytest.mark.parametrize(
@@ -707,7 +781,8 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
     if media_available:
         assert media_fact["evidence"]["duration_seconds"] == 20
         assert "paper shape" in result.insights[0].observation
-        assert "first-two-second retention" in result.insights[0].meaning
+        assert "estimated average watch ratio" in result.verdict
+        assert "45%" in result.verdict
     else:
         assert media_fact["evidence"]["reason"] == "too_large"
 

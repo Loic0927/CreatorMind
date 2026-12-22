@@ -10,7 +10,6 @@ from backend.services.account_insights import POST_MATURITY_AGE
 from backend.services.feedback import _aware, _fact, _hash
 from backend.services.instagram_feedback import (
     MEDIA_ANALYSIS_PROMPT_VERSION,
-    METRICS,
     ComparisonFeedbackStatus,
     InstagramComparisonFeedback,
     InstagramComparisonSections,
@@ -112,7 +111,7 @@ def _cover_hash(url: str | None) -> str:
 
 
 def _summary_facts(post: dict, context: str, items: list[dict], media: dict | None = None) -> list[dict]:
-    metrics = {name: post.get(name) for name in METRICS}
+    metrics = {name: post.get(name) for name in _TIKTOK_ANALYSIS_METRICS}
     published, captured = post.get("published_at"), post.get("metrics_updated_at")
     age_hours = (
         round(max(0, (_aware(captured) - _aware(published)).total_seconds()) / 3600, 1)
@@ -143,7 +142,7 @@ def _summary_facts(post: dict, context: str, items: list[dict], media: dict | No
         _fact("post_metrics", "post_metrics", {**metrics, "age_hours": age_hours, "platform": "tiktok"}, "", True),
         *_history_facts(post, items),
         _fact("metric_ratios", "metric_ratios", ratios, "", any(value is not None for value in ratios.values())),
-        *diagnostic_facts(metrics, tiktok=True, duration_seconds=post.get("duration_seconds")),
+        *diagnostic_facts(metrics, tiktok=True),
         *context_facts,
         media,
         _comments_fact(metrics["comments"]),

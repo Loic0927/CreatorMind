@@ -55,6 +55,7 @@ from backend.services.publishing import (
     UnavailablePublishingAdapter,
 )
 from backend.services.tracked_items import load_tracked_items
+from backend.services.video_watch import InstagramVideoWatch
 from backend.storage.content_repository import get_content_repository, instagram_media_key
 from backend.storage.instagram_repository import (
     InstagramRepository,
@@ -773,6 +774,7 @@ class InstagramPostAnalysis(BaseModel):
     audience_comments: InstagramAudienceComments
     age_days: float
     media_format: str
+    video_watch: InstagramVideoWatch | None = None
 
 
 class PublicTrackedPost(BaseModel):

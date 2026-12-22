@@ -1055,6 +1055,16 @@
             "title": "Usual Ranges",
             "type": "array"
           },
+          "video_watch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstagramVideoWatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "weaker": {
             "items": {
               "$ref": "#/components/schemas/InstagramRangeRow"
@@ -1276,6 +1286,55 @@
           "analysis"
         ],
         "title": "InstagramTrackedDetail",
+        "type": "object"
+      },
+      "InstagramVideoWatch": {
+        "properties": {
+          "average_watch_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Watch Seconds"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "estimated_watch_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Watch Pct"
+          },
+          "includes_replays": {
+            "title": "Includes Replays",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "average_watch_seconds",
+          "duration_seconds",
+          "estimated_watch_pct",
+          "includes_replays"
+        ],
+        "title": "InstagramVideoWatch",
         "type": "object"
       },
       "MediaAsset": {

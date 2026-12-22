@@ -6,14 +6,13 @@ from math import isfinite
 from statistics import median
 
 from backend.services.feedback import _fact
+from backend.services.video_watch import INSTAGRAM_VIDEO_TYPES
 
 LABELS = {
     "saves": "saves",
     "shares": "shares",
     "comments": "comments",
-    "average_watch_time_ms": "average watch time",
-    "two_second_retention_pct": "first-two-second retention",
-    "completion_rate_pct": "video completion rate",
+    "estimated_watch_pct": "estimated average watch ratio",
     "carousel_completion_rate_pct": "carousel swipe completion",
     "caption_expansions": "caption opens",
     "profile_visits": "post-attributed profile visits",
@@ -25,7 +24,7 @@ LABELS = {
 }
 
 PLATFORM_SIGNALS = {
-    "tiktok": ("two_second_retention_pct", "completion_rate_pct", "comments"),
+    "tiktok": ("comments",),
     "twitter": ("replies", "quotes", "topic_carryover"),
     "threads": ("reply_chain_depth",),
     "facebook": ("shares", "comments"),
@@ -33,8 +32,7 @@ PLATFORM_SIGNALS = {
 
 PHOTO_SIGNALS = ("saves", "shares", "comments", "caption_expansions", "profile_visits", "follow_conversion_pct")
 INSTAGRAM_SIGNALS = {
-    "REELS": ("saves", "shares", "average_watch_time_ms", "two_second_retention_pct"),
-    "VIDEO": ("saves", "shares", "average_watch_time_ms", "two_second_retention_pct"),
+    **{media_type: ("estimated_watch_pct", "saves", "shares") for media_type in INSTAGRAM_VIDEO_TYPES},
     "IMAGE": PHOTO_SIGNALS,
     "CAROUSEL_ALBUM": (*PHOTO_SIGNALS, "carousel_completion_rate_pct"),
 }
@@ -129,8 +127,9 @@ def _join(items: list[str]) -> str:
 
 
 def _display(signal: str, value: float) -> str:
-    if signal == "average_watch_time_ms":
-        return f"{value / 1000:.4g} s"
+    if signal == "estimated_watch_pct" and value > 100:
+        rounded = f"{value:.4g}"
+        return f"{rounded if float(rounded) > 100 else value}% including replays"
     if signal in PER_REACH_SIGNALS or signal.endswith("_pct"):
         return f"{value:.4g}%"
     return f"{value:.4g}" if not value.is_integer() else f"{int(value):,}"
@@ -150,7 +149,7 @@ def summary_signals(
     """Keep measured outcomes and content observations distinct, including when a signal is missing."""
     media_type = media_type.upper()
     photo = platform == "instagram" and media_type in {"IMAGE", "CAROUSEL_ALBUM"}
-    video = platform == "tiktok" or (platform == "instagram" and media_type in {"REELS", "VIDEO"})
+    video = platform == "tiktok" or (platform == "instagram" and media_type in INSTAGRAM_VIDEO_TYPES)
     guide = "photo" if photo else "video" if video else platform
     keys = (
         INSTAGRAM_SIGNALS.get(media_type, ("shares", "comments"))
@@ -178,7 +177,7 @@ def summary_signals(
             comparisons[key] = direction, middle
 
     primary = next((key for key, (status, _) in comparisons.items() if status != "near"), next(iter(comparisons), None))
-    primary = primary or next(iter(measured), None)
+    primary = "estimated_watch_pct" if "estimated_watch_pct" in measured else primary or next(iter(measured), None)
     peer_caption = ""
     metric_label = PER_REACH_SIGNALS.get(primary) or LABELS.get(primary, "")
     per_reach_unit = " of reach" if primary in PER_REACH_SIGNALS else ""
@@ -206,9 +205,13 @@ def summary_signals(
     hook = _excerpt(evidence.get("hook_first_2s", "")) if video and source == "video" else ""
     visuals = hook or (_excerpt(evidence.get("opening_frame", "")) if source in {"image", "cover", "video"} else "")
     selected_excerpt = visuals or first_line
-    visual_label = {"cover": "cover", "image": "first image", "video": "opening"}.get(source, "image")
+    visual_label = (
+        "first two seconds"
+        if hook
+        else {"cover": "cover", "image": "first image", "video": "opening frame"}.get(source, "image")
+    )
     observation = (
-        f"The {visual_label} shows “{visuals}”"
+        f"The {visual_label} {'show' if hook else 'shows'} “{visuals}”"
         if visuals
         else f"The caption opens with “{first_line}”"
         if first_line
@@ -232,6 +235,21 @@ def summary_signals(
         unavailable.append("the first image")
     if not selected_excerpt and not unavailable:
         unavailable.append("post content")
+    limitations = f"I can’t assess {_join(unavailable)}." if unavailable else ""
+    if platform == "tiktok":
+        limitations = "TikTok’s Display API does not provide watch time, so estimated completion is unavailable"
+        limitations += f", and I can’t assess {_join(unavailable)}." if unavailable else "."
+
+    topic_clear_by = (
+        _number(evidence.get("topic_clear_by_seconds")) if primary == "estimated_watch_pct" and hook else None
+    )
+    watch_hook_note = ""
+    if topic_clear_by is not None:
+        watch_hook_note = (
+            "The late subject cue may make the opening harder to follow."
+            if topic_clear_by > 2
+            else "The early subject cue may give viewers a reason to keep watching."
+        )
 
     hashtag_note = ""
     if photo:
@@ -248,7 +266,9 @@ def summary_signals(
         elif recurring:
             hashtag_note = "Your recurring tags are absent."
 
-    if video and hook:
+    if topic_clear_by is not None and topic_clear_by > 2:
+        action = "Make the subject visible in the next video’s first frame."
+    elif video and hook:
         action = "Preview the payoff in the first two seconds of the next video."
     elif photo and visuals:
         action = "Crop the next first image around one focal point."
@@ -274,7 +294,8 @@ def summary_signals(
             "unavailable_signals": unavailable,
             "verdict": verdict,
             "observation": observation,
-            "limitations": f"I can’t assess {_join(unavailable)}." if unavailable else "",
+            "limitations": limitations,
+            "watch_hook_note": watch_hook_note,
             "hashtag_note": hashtag_note,
             "next_test": action,
             "peer_caption": peer_caption,

@@ -488,11 +488,14 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
     assert len(downloads) == (1 if scenario == "cover" else 2)
 
 
-def test_tiktok_retention_uses_display_api_duration_when_watch_time_exists():
+def test_tiktok_display_api_duration_never_produces_an_estimate():
     facts = tiktok_feedback._summary_facts(
         {"id": "star", "duration_seconds": 20, "average_watch_time_ms": 14000}, "", []
     )
-    assert instagram_feedback._get(facts, "retention")["value"] == "strong"
+    assert not instagram_feedback._get(facts, "retention")["qualifies"]
+    assert not instagram_feedback._find(facts, "video_watch")
+    summary = instagram_feedback.summary_template(facts)
+    assert "Display API does not provide watch time" in summary.insights[0].observation
 
 
 def test_tiktok_list_returns_saved_metrics_before_provider_refresh(monkeypatch, tiktok_environment):
@@ -611,7 +614,7 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     assert 1 <= len(evidence) <= 3
     detail = " ".join(item["observation"] + " " + item["meaning"] for item in evidence)
     assert detail.count("I can’t assess") == 1
-    assert "video completion rate" in detail
+    assert "Display API does not provide watch time" in detail
     assert "This TikTok video" in analysis["summary_sections"]["verdict"]
 
 

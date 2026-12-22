@@ -419,7 +419,27 @@ describe("TrackingReportScreen", () => {
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
 
     expect(await view.findByText("A tracked post")).toBeTruthy();
+    expect(view.queryByText("Avg. watch / Completion (est.)")).toBeNull();
     expect(refreshTrackedPost).not.toHaveBeenCalled();
+  });
+
+  it("shows video watch estimates above one hundred percent with a replay note", async () => {
+    const post = postWithUnavailableComparison(null, "lifetime", {
+      summary_status: "ready",
+      media_format: "Reel",
+      video_watch: {
+        average_watch_seconds: 37.5,
+        duration_seconds: 30,
+        estimated_watch_pct: 125,
+        includes_replays: true,
+      },
+    });
+    post.media.media_type = "REELS";
+    jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
+    const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
+
+    expect(await view.findByText("Avg. watch / Completion (est.)")).toBeTruthy();
+    expect(view.getByText("37.5 s / 30 s · 125% · Includes replays")).toBeTruthy();
   });
 
   it("polls a pending summary without refreshing, even if comparison becomes pending later", async () => {

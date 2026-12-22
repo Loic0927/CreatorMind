@@ -1113,6 +1113,7 @@ export interface components {
             summary_status: "waiting_24h" | "pending" | "ready" | "none";
             /** Usual Ranges */
             usual_ranges: components["schemas"]["InstagramRangeRow"][];
+            video_watch?: components["schemas"]["InstagramVideoWatch"] | null;
             /** Weaker */
             weaker: components["schemas"]["InstagramRangeRow"][];
         };
@@ -1171,6 +1172,17 @@ export interface components {
             /** Snapshots */
             snapshots: components["schemas"]["InstagramInsightSnapshot"][];
             tracking: components["schemas"]["PublicTrackedPost"];
+        };
+        /** InstagramVideoWatch */
+        InstagramVideoWatch: {
+            /** Average Watch Seconds */
+            average_watch_seconds: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** Estimated Watch Pct */
+            estimated_watch_pct: number | null;
+            /** Includes Replays */
+            includes_replays: boolean;
         };
         /** MediaAsset */
         MediaAsset: {

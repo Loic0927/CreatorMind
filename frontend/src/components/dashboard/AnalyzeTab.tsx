@@ -22,6 +22,7 @@ import { PostComparisonFeedback, PostSummarySections } from "@/components/dashbo
 import { PostCaption } from "@/components/dashboard/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
 import { splitPostCaption } from "../../../../shared/postCaption";
+import { formatVideoWatch, videoWatchLabel } from "../../../../shared/videoWatch";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
 const backButton = "min-h-10 rounded-xl bg-selected px-4 text-sm font-bold text-selected-ink hover:bg-line-strong";
@@ -271,6 +272,12 @@ export function AnalyzeTab({
                 <Headline label="Reach" value={formatNumber(post.latest?.reach)} />
                 <Headline label="Views" value={formatNumber(post.latest?.views)} />
                 <Headline label="Engagement" value={formatRate(post.latest?.engagement_rate)} />
+              </div>
+            ) : null}
+            {!waitingForAnalysis && analysis?.video_watch ? (
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="text-sm font-semibold">{videoWatchLabel}</p>
+                <p className="mt-1 text-sm text-muted">{formatVideoWatch(analysis.video_watch)}</p>
               </div>
             ) : null}
           </Card>

@@ -19,6 +19,7 @@ import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport 
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
 import { splitPostCaption } from "../../../shared/postCaption";
+import { formatVideoWatch, videoWatchLabel } from "../../../shared/videoWatch";
 
 const labels: Record<MetricKey, string> = {
   views: "Views",
@@ -221,6 +222,12 @@ function InstagramTrackingReport({
                   <Headline label="Reach" value={count(post.latest?.reach)} />
                   <Headline label="Views" value={count(post.latest?.views)} />
                   <Headline label="Engagement rate" value={rate(post.latest?.engagement_rate)} />
+                </View>
+              ) : null}
+              {!waitingForAnalysis && analysis?.video_watch ? (
+                <View style={styles.videoWatch}>
+                  <Text style={styles.body}>{videoWatchLabel}</Text>
+                  <Text style={styles.muted}>{formatVideoWatch(analysis.video_watch)}</Text>
                 </View>
               ) : null}
             </View>
@@ -436,6 +443,7 @@ const styles = StyleSheet.create({
   textButton: { minHeight: 44, justifyContent: "flex-end", alignSelf: "flex-start" },
   link: { color: colors.primary, fontSize: 13, fontWeight: "700" },
   metrics: { flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 16 },
+  videoWatch: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, gap: 4 },
   headline: { flex: 1 },
   headlineValue: { fontSize: 24, fontWeight: "900", color: colors.ink },
   section: { fontSize: 20, fontWeight: "900", color: colors.ink },

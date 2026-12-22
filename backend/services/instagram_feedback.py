@@ -50,14 +50,15 @@ from backend.services.media_inputs import (
 from backend.services.post_summary import INTERNAL_SUMMARY_LABEL, summary_signals
 from backend.services.post_summary import LABELS as SUMMARY_SIGNAL_LABELS
 from backend.services.tracked_items import load_tracked_items
+from backend.services.video_watch import INSTAGRAM_VIDEO_TYPES, estimate_instagram_video_watch
 from backend.storage.content_repository import ContentRepository, get_content_repository
 from backend.storage.database import session_factory
 from backend.storage.instagram_repository import get_instagram_repository
 from backend.storage.models import InsightTextCache, InstagramComment
 
-SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v7"
+SUMMARY_PROMPT_VERSION = "instagram-summary-sections-v8"
 COMPARISON_PROMPT_VERSION = "instagram-comparison-feedback-v5"
-TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v7"
+TIKTOK_SUMMARY_PROMPT_VERSION = "tiktok-summary-sections-v8"
 MEDIA_ANALYSIS_PROMPT_VERSION = "media-analysis-v3"
 HOOK_WINDOW_SECONDS = 2
 SECTIONS_MAX_OUTPUT_TOKENS = 4096
@@ -147,7 +148,10 @@ SUMMARY_INSTRUCTIONS = (
     "and unavailable signals. Do not repeat any of them or add quotes, numbers, headings, internal field names, "
     "labels or citations. Paraphrase the specific content detail that informs the edit. Treat a cover as a still. "
     "Avoid causal claims, predictions, posting-time advice and engagement bait. Do not infer audience behavior, "
-    "completion or an exit timestamp from content or average watch time."
+    "completion or an exit timestamp from content or average watch time. If the video’s estimated watch ratio "
+    "is available, use the first two seconds or opening frame to suggest an explanation and one opening edit. "
+    "Treat the ratio as an estimate of the average portion watched, with replays where indicated. "
+    "Do not describe the estimate as measured retention or a platform completion rate."
 )
 COMPARISON_INSTRUCTIONS = COMMON_INSTRUCTIONS + (
     " Describe this post relative to other posts in the same format. The supplied verdict is authoritative. "
@@ -507,7 +511,14 @@ def _snapshot_summary_metrics(snapshot: Any) -> dict:
     raw = getattr(snapshot, "raw_metrics", {}) or {}
     return {
         key: value if (value := getattr(snapshot, key, None)) is not None else raw.get(key)
-        for key in (*SUMMARY_SIGNAL_LABELS, "reach", "follows_from_profile_visits")
+        for key in (
+            *SUMMARY_SIGNAL_LABELS,
+            "reach",
+            "follows_from_profile_visits",
+            "average_watch_time_ms",
+            "total_watch_time_ms",
+            "views",
+        )
     }
 
 
@@ -519,6 +530,7 @@ def build_summary_facts(
     *,
     items: list[dict] | None = None,
     now: datetime | None = None,
+    peer_video_durations: dict[str, float] | None = None,
 ) -> list[dict]:
     media = selected["media"]
     snapshots = feedback.ordered_snapshots(selected)
@@ -550,6 +562,20 @@ def build_summary_facts(
     ]
     peers = history_peer_snapshots(selected, same_format_items, latest, mature, now)
     captions = {item["media"].id: item["media"].caption or "" for item in same_format_items}
+    is_video = media.media_type.upper() in INSTAGRAM_VIDEO_TYPES
+    selected_metrics = _snapshot_summary_metrics(latest)
+    watch = None
+    if is_video:
+        watch = estimate_instagram_video_watch(selected_metrics, media_analysis["evidence"].get("duration_seconds"))
+        selected_metrics["estimated_watch_pct"] = watch.estimated_watch_pct
+
+    peer_rows = []
+    for peer in peers:
+        peer_metrics = _snapshot_summary_metrics(peer)
+        if is_video:
+            peer_watch = estimate_instagram_video_watch(peer_metrics, (peer_video_durations or {}).get(peer.media_id))
+            peer_metrics["estimated_watch_pct"] = peer_watch.estimated_watch_pct
+        peer_rows.append((captions.get(peer.media_id, ""), peer_metrics))
     recurring_hashtags = []
     if media.media_type.upper() in {"IMAGE", "CAROUSEL_ALBUM"}:
         counts = Counter(
@@ -562,8 +588,8 @@ def build_summary_facts(
     focus = summary_signals(
         "instagram",
         media.media_type,
-        _snapshot_summary_metrics(latest),
-        ((captions.get(peer.media_id, ""), _snapshot_summary_metrics(peer)) for peer in peers),
+        selected_metrics,
+        peer_rows,
         context,
         media_analysis,
         comparison_basis="lifetime" if mature else "same-age",
@@ -592,6 +618,7 @@ def build_summary_facts(
         media_analysis,
         *context,
         *([comments] if comments else []),
+        *([feedback._fact("video_watch", "video_watch", watch.model_dump(), "", True)] if watch is not None else []),
         focus,
     ]
 
@@ -1203,7 +1230,7 @@ def _platform_summary(
         text
         for part in (
             signals["observation"],
-            interpretation.interpretation if interpretation else "",
+            interpretation.interpretation if interpretation else signals["watch_hook_note"],
             signals["hashtag_note"],
             signals["limitations"],
         )
@@ -1651,12 +1678,15 @@ def _validate_summary_interpretation(
             return None, reason
         if re.search(
             r"\b(?:unavailable|missing data|insufficient data|baseline|median|percentile|above average|below average|"
+            r"retention|video completion rate|watched to the end|"
             r"(?:more|fewer|higher|lower) (?:saves|shares|comments|replies|views))\b",
             text,
         ) or any(re.search(rf"\b{re.escape(label)}\b", text, re.I) for label in signals["unavailable_signals"]):
             return None, "unsupported_signal"
         if signals["format"] in {"Instagram photo post", "Instagram carousel post"} and re.search(
-            r"\b(?:watch(?:ing)? (?:time|duration)|video completion|video retention|two-second retention)\b", text, re.I
+            r"\b(?:watch(?:ing)? (?:time|duration|ratio)|estimated completion|video completion|video retention|two-second retention)\b",
+            text,
+            re.I,
         ):
             return None, "unsupported_signal"
     if anchors and not _uses_anchor(candidate.next_test, anchors):
@@ -1665,7 +1695,15 @@ def _validate_summary_interpretation(
 
 
 def _summary_prompt_facts(facts: list[dict]) -> list[dict]:
-    allowed = {"summary_signals", "post_caption", "caption_signals", "hashtags", "creator_context", "media_analysis"}
+    allowed = {
+        "summary_signals",
+        "post_caption",
+        "caption_signals",
+        "hashtags",
+        "creator_context",
+        "media_analysis",
+        "video_watch",
+    }
     return [fact for fact in facts if fact["id"] in allowed]
 
 
@@ -1739,7 +1777,12 @@ def _ready_cached_summary(
         return None
     # A prompt update should not remove already qualified peers from the comparison.
     version = getattr(cache, "prompt_version", None)
-    if version not in {SUMMARY_PROMPT_VERSION, "instagram-summary-sections-v6", "instagram-summary-sections-v5"}:
+    if version not in {
+        SUMMARY_PROMPT_VERSION,
+        "instagram-summary-sections-v7",
+        "instagram-summary-sections-v6",
+        "instagram-summary-sections-v5",
+    }:
         return None
     summary = _cache_result(cache, version, consented, InstagramSummarySections)
     if summary is None:
@@ -1776,7 +1819,7 @@ def report_feedback(
     items: list[dict] | None = None,
 ) -> dict:
     eligible, available_at = summary_gate(selected, now)
-    summary = comparison = comparison_summary = None
+    summary = comparison = comparison_summary = watch = None
     summary_status: SummaryStatus = "waiting_24h"
     comparison_status: ComparisonFeedbackStatus = "none"
     if eligible:
@@ -1785,6 +1828,7 @@ def report_feedback(
         media = selected["media"]
         snapshots = feedback.ordered_snapshots(selected)
         media_fact = _unavailable_media_fact("no_consent")
+        peer_video_durations = {}
         if consented:
             media_hash, failure_hash = _instagram_media_hashes(media)
             media_fact = _cached_media_fact(
@@ -1792,7 +1836,28 @@ def report_feedback(
                 media_hash,
                 failure_hash=failure_hash,
             )
-        facts = build_summary_facts(selected, get_account_context(user_id), {}, media_fact, items=items, now=now)
+            if media.media_type.upper() in INSTAGRAM_VIDEO_TYPES:
+                peer_video_durations = _cached_video_durations(
+                    content,
+                    user_id,
+                    [
+                        item
+                        for item in items or []
+                        if item.get("media")
+                        and item["media"].id != media.id
+                        and item["media"].media_type.upper() == media.media_type.upper()
+                    ],
+                )
+        facts = build_summary_facts(
+            selected,
+            get_account_context(user_id),
+            {},
+            media_fact,
+            items=items,
+            now=now,
+            peer_video_durations=peer_video_durations,
+        )
+        watch = _find(facts, "video_watch")
         input_hash = _sections_input_hash(
             _summary_prompt_facts(facts),
             SUMMARY_PROMPT_VERSION,
@@ -1818,6 +1883,7 @@ def report_feedback(
         "summary_available_at": available_at.isoformat(),
         "comparison_feedback": comparison.model_dump() if comparison else None,
         "comparison_feedback_status": comparison_status,
+        **({"video_watch": watch["evidence"]} if watch else {}),
     }
 
 
@@ -2088,6 +2154,25 @@ def _cached_media_fact(
     return None
 
 
+def _cached_video_durations(content: ContentRepository, user_id: str, items: list[dict]) -> dict[str, float]:
+    videos = {
+        f"media_analysis:{item['tracking'].id}": item["media"]
+        for item in items
+        if item.get("media") and item["media"].media_type.upper() in INSTAGRAM_VIDEO_TYPES
+    }
+    if not videos:
+        return {}
+    entries = content.get_text_caches(user_id, list(videos))
+    durations = {}
+    for key, cache in entries.items():
+        media = videos[key]
+        media_hash, failure_hash = _instagram_media_hashes(media)
+        fact = _cached_media_fact(cache, media_hash, failure_hash=failure_hash)
+        if fact and (duration := fact["evidence"].get("duration_seconds")) is not None:
+            durations[media.id] = duration
+    return durations
+
+
 @contextmanager
 def _claim_media_analysis(repository: Any, key: str) -> Iterator[bool]:
     with _MEDIA_LOCK:
@@ -2350,21 +2435,47 @@ def refresh_instagram_feedback(
             sync_error=account.session_sync_error,
         )
 
-    # Publish Summaries before building comparisons so a newly ready post is
-    # available as a peer for every report in this refresh.
+    selected_media = {}
+    video_durations = _cached_video_durations(repository, user_id, items) if consented else {}
     for selected in items:
         tracked_id = selected["tracking"].id
         if tracked_post_id and tracked_id != tracked_post_id:
             continue
         if not selected.get("media") or not summary_gate(selected, now)[0]:
             continue
+        try:
+            media = selected["media"]
+            media_analysis = get_media_analysis(user_id, tracked_id, media, consented=consented)
+            if media_analysis is None:
+                continue
+            selected_media[tracked_id] = media_analysis
+            if media.media_type.upper() in INSTAGRAM_VIDEO_TYPES:
+                if (duration := media_analysis["evidence"].get("duration_seconds")) is not None:
+                    video_durations[media.id] = duration
+                else:
+                    video_durations.pop(media.id, None)
+        except Exception as exc:
+            feedback.LOGGER.warning(
+                "instagram_feedback_refresh_failed tracked_post_id=%s error_type=%s", tracked_id, type(exc).__name__
+            )
+
+    # Resolve video durations before building peer medians, then publish Summaries before comparisons.
+    for selected in items:
+        tracked_id = selected["tracking"].id
+        if tracked_id not in selected_media:
+            continue
         snapshots = feedback.ordered_snapshots(selected)
         comments = observed_comments(selected, snapshots[-1])
         try:
-            media_analysis = get_media_analysis(user_id, tracked_id, selected["media"], consented=consented)
-            if media_analysis is None:
-                continue
-            facts = build_summary_facts(selected, context, comments, media_analysis, items=items, now=now)
+            facts = build_summary_facts(
+                selected,
+                context,
+                comments,
+                selected_media[tracked_id],
+                items=items,
+                now=now,
+                peer_video_durations=video_durations,
+            )
             _generate_sections(
                 user_id,
                 tracked_id,
