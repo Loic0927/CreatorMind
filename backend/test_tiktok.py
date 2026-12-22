@@ -288,7 +288,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
         signals = instagram_feedback._get(facts, "summary_signals")["evidence"]
         assert signals["measured_signals"] == {}
-        assert "reach for interaction rates" in signals["unavailable_signals"]
+        assert "comments" in signals["unavailable_signals"]
         assert not any(fact["id"] == "comparison_rows" for fact in facts)
         assert "image_bytes" not in kwargs
         calls.append(prompt)
@@ -322,7 +322,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     assert "58.6% engagement" in cached["summary_sections"]["verdict"]
     verdict, explanation, next_test = cached["summary"].split("\n\n")
     assert verdict == cached["summary_sections"]["verdict"]
-    assert "Display API does not provide watch time" in explanation
+    assert "watch time" not in explanation and "can’t assess" not in explanation
     assert next_test == cached["summary_sections"]["next_test"]
     assert ("coin trick" in cached["summary_sections"]["next_test"]) == (response == "valid")
     assert cached["audience_comments"]["state"] == "unavailable"
@@ -484,11 +484,9 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
     else:
         assert len(requests) == 2
         assert media_fact["evidence"]["source"] == "cover"
-        assert any(
-            item["fact_id"] == "summary_signals" and "cover" in item["observation"]
-            for item in analysis["summary_sections"]["insights"]
-        )
-        assert "the video’s first two seconds" in analysis["summary_sections"]["insights"][0]["meaning"]
+        assert analysis["summary_sections"]["insights"][0]["observation"] == TIKTOK_INTERPRETATION["interpretation"]
+        assert "A hand holds a yellow paper star" not in analysis["summary"]
+        assert "can’t assess" not in analysis["summary"]
     tiktok_environment.refresh_tracked_post("user-1", post["id"], video | {"cover_image_url": f"{cover}?signature=new"})
     tiktok_feedback.refresh_tiktok_feedback("user-1", post["id"])
     assert len(downloads) == (1 if scenario == "cover" else 2)
@@ -501,7 +499,7 @@ def test_tiktok_display_api_duration_never_produces_an_estimate():
     assert not instagram_feedback._get(facts, "retention")["qualifies"]
     assert not instagram_feedback._find(facts, "video_watch")
     summary = instagram_feedback.summary_template(facts)
-    assert "Display API does not provide watch time" in summary.insights[0].observation
+    assert "watch time" not in summary.model_dump_json()
 
 
 def test_tiktok_list_returns_saved_metrics_before_provider_refresh(monkeypatch, tiktok_environment):
@@ -610,7 +608,12 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
 
 @pytest.mark.parametrize(
     "metrics, expected",
-    [({}, "too little measured evidence"), ({"views": 0}, "0 views"), ({"likes": 1_000_000}, "1,000,000 likes")],
+    [
+        ({}, "is the starting point for your next edit"),
+        ({"views": 0}, "0 views"),
+        ({"likes": 1_000_000}, "1,000,000 likes"),
+        ({"engagement_rate": 19.54675}, "19.55% engagement"),
+    ],
 )
 def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics, expected):
     now = datetime.now(UTC)
@@ -622,8 +625,8 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     evidence = analysis["summary_sections"]["insights"]
     assert 1 <= len(evidence) <= 3
     detail = " ".join(item["observation"] + " " + item["meaning"] for item in evidence)
-    assert detail.count("I can’t assess") == 1
-    assert "Display API does not provide watch time" in detail
+    assert "can’t assess" not in detail
+    assert "watch time" not in detail
     assert "This TikTok video" in analysis["summary_sections"]["verdict"]
     assert expected in analysis["summary_sections"]["verdict"]
 

@@ -19,7 +19,7 @@ export function AnalyzePostGrid({ cards }: { cards: PostCard[] }) {
           {row.map(({ id, caption, image, metrics, onPress }) => (
             <Pressable key={id} accessibilityRole="button" onPress={onPress} style={[styles.column, styles.card]}>
               {image ? <Image source={{ uri: image }} style={styles.image} /> : <View style={styles.image} />}
-              <Text numberOfLines={2} style={styles.caption}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={styles.caption}>
                 {caption}
               </Text>
               <View style={styles.metrics}>
@@ -56,8 +56,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   image: { width: "100%", aspectRatio: 16 / 9, borderRadius: 9, backgroundColor: colors.selected },
-  caption: { minHeight: 34, fontSize: 12, lineHeight: 17, fontWeight: "800", color: colors.ink },
-  metrics: { flexDirection: "row", gap: 4 },
+  caption: { fontSize: 12, lineHeight: 17, fontWeight: "800", color: colors.ink },
+  metrics: { marginTop: "auto", flexDirection: "row", gap: 4 },
   engagement: { flex: 1.55, minWidth: 0 },
   value: { color: colors.ink, fontSize: 12, fontWeight: "900" },
   label: { color: colors.muted, fontSize: 9 },

@@ -5,6 +5,7 @@ import type {
   TikTokTrackedPost,
   TrackedPost,
 } from "../../../shared/api";
+import { formatAnalysisAge } from "../../../shared/analysisAge";
 
 export const verdictLabels: Record<InstagramComparisonFeedback["verdict"], string> = {
   above_usual: "Above usual",
@@ -23,7 +24,7 @@ export function comparisonUnavailableMessage(analysis?: PostAnalysisView) {
   }
   if (analysis?.not_comparable_reason === "too_early") {
     const available = Math.max(0, Math.min(count, required));
-    return `This post is ${analysis.age_days} days old, so it's compared with other ${format} at the same age. Comparison needs at least ${required} of them with data from that age — ${available} of ${required} available so far. Check back as more data comes in.`;
+    return `This post is ${formatAnalysisAge(analysis.age_days)} old, so it's compared with other ${format} at the same age. Comparison needs at least ${required} of them with data from that age — ${available} of ${required} available so far. Check back as more data comes in.`;
   }
   return `Comparison needs at least ${required} other analyzed posts in the same format.`;
 }

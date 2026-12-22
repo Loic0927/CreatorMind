@@ -32,14 +32,14 @@ PLATFORM_SIGNALS = {
 
 PHOTO_SIGNALS = ("saves", "shares", "comments", "caption_expansions", "profile_visits", "follow_conversion_pct")
 INSTAGRAM_SIGNALS = {
-    **{media_type: ("estimated_watch_pct", "saves", "shares") for media_type in INSTAGRAM_VIDEO_TYPES},
+    **{media_type: ("estimated_watch_pct", "saves", "shares", "comments") for media_type in INSTAGRAM_VIDEO_TYPES},
     "IMAGE": PHOTO_SIGNALS,
     "CAROUSEL_ALBUM": (*PHOTO_SIGNALS, "carousel_completion_rate_pct"),
 }
 
 FORMAT_LABELS = {
     "REELS": "Instagram Reel",
-    "VIDEO": "Instagram video post",
+    "VIDEO": "Instagram Reel",
     "IMAGE": "Instagram photo post",
     "CAROUSEL_ALBUM": "Instagram carousel post",
     "STORY": "Instagram Story",
@@ -175,11 +175,11 @@ def _join(items: list[str]) -> str:
 
 
 def _display(signal: str, value: float) -> str:
-    if signal == "estimated_watch_pct" and value > 100:
-        rounded = f"{value:.4g}"
-        return f"{rounded if float(rounded) > 100 else value}% including replays"
     if signal in PER_REACH_SIGNALS or signal.endswith("_pct") or signal == "engagement_rate":
-        return f"{value:.4g}%"
+        rounded = f"{value:.2f}".rstrip("0").rstrip(".")
+        if signal == "estimated_watch_pct" and value > 100:
+            return "over 100% including replays" if rounded == "100" else f"{rounded}% including replays"
+        return "under 0.01%" if value > 0 and rounded == "0" else f"{rounded}%"
     return f"{value:.4g}" if not value.is_integer() else f"{int(value):,}"
 
 
@@ -195,7 +195,7 @@ def summary_signals(
     recurring_hashtags: Iterable[str] = (),
     watch: InstagramVideoWatch | None = None,
 ) -> dict:
-    """Keep measured outcomes and content observations distinct, including when a signal is missing."""
+    """Summarize comparable outcomes and describe what the post communicates."""
     media_type = media_type.upper()
     photo = platform == "instagram" and media_type in {"IMAGE", "CAROUSEL_ALBUM"}
     video = platform == "tiktok" or (platform == "instagram" and media_type in INSTAGRAM_VIDEO_TYPES)
@@ -231,18 +231,30 @@ def summary_signals(
                 direction = "above" if current > middle else "below"
             comparisons[key] = direction, middle
 
-    primary = next((key for key, (status, _) in comparisons.items() if status != "near"), next(iter(comparisons), None))
-    primary = "estimated_watch_pct" if "estimated_watch_pct" in measured else primary or next(iter(measured), None)
+    ranked = sorted(comparisons, key=lambda key: comparisons[key][0] == "near")
+    watch_key = "estimated_watch_pct"
+    watch_compared = watch_key in comparisons
+    if watch_compared:
+        interaction = next((key for key in ranked if key in {"saves", "shares", "comments"}), None)
+        selected = [watch_key, interaction] if interaction else [watch_key]
+    else:
+        selected = ranked[:2] if platform == "instagram" else ranked[:1]
+    verdict = f"This {format_label} is the starting point for your next edit."
     peer_caption = ""
-    metric_label = PER_REACH_SIGNALS.get(primary) or LABELS.get(primary, "")
-    per_reach_unit = " of reach" if primary in PER_REACH_SIGNALS else ""
-    if primary and primary in comparisons:
-        status, middle = comparisons[primary]
+    if selected:
         cohort = "same-format median" if comparison_basis == "lifetime" else "same-age median for this format"
-        verdict = (
-            f"This {format_label}’s {metric_label} was {status} the {cohort} "
-            f"({_display(primary, measured[primary])} vs {_display(primary, middle)}{per_reach_unit})."
-        )
+        clauses = []
+        for key in selected:
+            status, middle = comparisons[key]
+            label = ("its " if clauses else "") + PER_REACH_SIGNALS.get(key, LABELS[key])
+            unit = " of reach" if key in PER_REACH_SIGNALS else ""
+            clauses.append(
+                f"{label} was {status} the {cohort} "
+                f"({_display(key, measured[key])} vs {_display(key, middle)}{unit})"
+            )
+        verdict = f"This {format_label}’s {_join(clauses)}."
+        primary = selected[0]
+        _, middle = comparisons[primary]
         peer_options = [
             (text, row[primary])
             for text, row in peer_rows
@@ -250,14 +262,8 @@ def summary_signals(
         ]
         if peer_options:
             peer_caption, _ = min(peer_options, key=lambda row: abs(row[1] - middle))
-    elif primary:
-        verdict = (
-            f"This {format_label} recorded {_display(primary, measured[primary])}{per_reach_unit} for {metric_label}."
-        )
-    else:
-        verdict = f"This {format_label} has too little measured evidence for a performance verdict."
 
-    if platform == "tiktok":
+    if platform == "tiktok" and not selected:
         headline = [
             f"{_display(metric, value)} {label}"
             for metric, label in (
@@ -271,68 +277,27 @@ def summary_signals(
         if headline:
             verdict = f"This TikTok video recorded {_join(headline)}."
 
-    watch_comparison_note = ""
-    quoted_moment = None
-    moment = video_cues.get("key_moment_description")
+    timeline_note = ""
+    has_moment = "key_moment_description" in video_cues
     key_relation = timeline.get("key_moment_vs_avg_watch")
-    if moment and key_relation in {"before", "after"}:
-        timing = f"“{moment}” appears at {timeline['key_moment_seconds']:g} seconds"
-        average = f"{timeline['avg_watch_seconds']:g} seconds"
-        timeline_verdict = ""
+    if watch_compared and has_moment and key_relation in {"before", "after"}:
+        moment = timeline["key_moment_seconds"]
+        average = timeline["avg_watch_seconds"]
+        moment_seconds = f"{moment:g} {'second' if moment == 1 else 'seconds'}"
         if key_relation == "after":
-            timeline_verdict = (
-                f"This {format_label} averaged {average} watched, but {timing}, so the setup may run long."
+            timeline_note = (
+                f"The reveal at {moment_seconds} follows the {average:g}-second average watch time, "
+                "so the setup may run long."
             )
-        elif (measured.get("estimated_watch_pct") or 0) >= STRONG_WATCH_RATIO_PCT:
-            timeline_verdict = (
-                f"In this {format_label}, {timing}, before the average watch time of {average}, and could be the hook."
+        elif measured[watch_key] >= STRONG_WATCH_RATIO_PCT:
+            timeline_note = (
+                f"The reveal at {moment_seconds} comes before the {average:g}-second average watch time "
+                "and could be what draws viewers in."
             )
-        if timeline_verdict:
-            watch_comparison_note = verdict if "estimated_watch_pct" in comparisons else ""
-            quoted_moment = moment
-            verdict = timeline_verdict
 
     hook = _excerpt(evidence.get("hook_first_2s", "")) if video and source == "video" else ""
-    visuals = hook or (_excerpt(evidence.get("opening_frame", "")) if source in {"image", "cover", "video"} else "")
-    selected_excerpt = visuals or first_line
-    visual_label = (
-        "first two seconds"
-        if hook
-        else {"cover": "cover", "image": "first image", "video": "opening frame"}.get(source, "image")
-    )
-    observation = (
-        f"The {visual_label} {'show' if hook else 'shows'} “{visuals}”"
-        if visuals
-        else f"The caption opens with “{first_line}”"
-        if first_line
-        else ""
-    )
-    if observation and peer_caption and peer_caption.casefold() != selected_excerpt.casefold():
-        observation += f" and a peer caption opens with “{peer_caption}”"
-    if observation:
-        observation += "."
-
-    unavailable = [LABELS[key] for key in keys if _signal_value(metrics, key) is None]
-    if any(
-        key in PER_REACH_SIGNALS and _signal_value(metrics, key) is not None and key not in measured for key in keys
-    ):
-        unavailable.append("reach for interaction rates")
-    if primary and primary not in comparisons:
-        unavailable.append("a same-format median for this signal")
-    if video and not hook:
-        unavailable.append("the video’s first two seconds")
-    if photo and not visuals:
-        unavailable.append("the first image")
-    if not selected_excerpt and not unavailable:
-        unavailable.append("post content")
-    limitations = f"I can’t assess {_join(unavailable)}." if unavailable else ""
-    if platform == "tiktok":
-        limitations = "TikTok’s Display API does not provide watch time, so estimated completion is unavailable"
-        limitations += f", and I can’t assess {_join(unavailable)}." if unavailable else "."
-
-    topic_clear_by = (
-        _number(evidence.get("topic_clear_by_seconds")) if primary == "estimated_watch_pct" and hook else None
-    )
+    has_image = source == "image" and bool(_excerpt(evidence.get("opening_frame", "")))
+    topic_clear_by = _number(evidence.get("topic_clear_by_seconds")) if hook else None
     watch_hook_note = ""
     if topic_clear_by is not None:
         watch_hook_note = (
@@ -340,8 +305,17 @@ def summary_signals(
             if topic_clear_by > 2
             else "The early subject cue may give viewers a reason to keep watching."
         )
-    if timeline.get("topic_clear_vs_avg_watch") == "after" and topic_clear_by is not None:
+    if watch_compared and timeline.get("topic_clear_vs_avg_watch") == "after" and topic_clear_by is not None:
         watch_hook_note = "The subject becomes clear after the average watch span, so the setup may be hard to follow."
+    observation = watch_hook_note
+    if not observation and video and source == "video":
+        observation = {
+            "yes": "The ending delivers on the opening’s premise.",
+            "partly": "The ending delivers on part of the opening’s premise.",
+            "no": "The ending shifts away from the opening’s premise.",
+        }.get(evidence.get("payoff_matches_promise"), "")
+    if not observation and caption.get("has_question"):
+        observation = "The caption asks a question, giving readers a starting point for a reply."
 
     hashtag_note = ""
     if photo:
@@ -358,13 +332,13 @@ def summary_signals(
         elif recurring:
             hashtag_note = "Your recurring tags are absent."
 
-    if key_relation == "after" and moment:
+    if key_relation == "after" and has_moment:
         action = "Preview the main reveal before the setup."
     elif topic_clear_by is not None and topic_clear_by > 2:
         action = "Make the subject visible in the first frame."
     elif video and hook:
         action = "Preview the payoff in the first two seconds."
-    elif photo and visuals:
+    elif photo and has_image:
         action = "Crop the next first image around one focal point."
     elif caption["first_line"]:
         action = "Name the subject and takeaway in the caption’s first line."
@@ -391,17 +365,14 @@ def summary_signals(
             "compared_signals": {
                 PER_REACH_SIGNALS.get(key, LABELS[key]): status for key, (status, _) in comparisons.items()
             },
-            "unavailable_signals": unavailable,
+            "unavailable_signals": [LABELS[key] for key in keys if key not in comparisons],
             "verdict": verdict,
             "observation": observation,
-            "limitations": limitations,
-            "watch_hook_note": watch_hook_note,
-            "watch_comparison_note": watch_comparison_note,
+            "timeline_note": timeline_note,
             "hashtag_note": hashtag_note,
             "next_test": action,
             "peer_caption": peer_caption,
-            "has_comparison": bool(primary and primary in comparisons),
-            "quoted_excerpts": [value for value in (selected_excerpt, peer_caption, quoted_moment) if value],
+            "has_comparison": bool(comparisons),
             **({"timeline": timeline} if timeline else {}),
             **({"video_cues": video_cues} if video_cues else {}),
         },

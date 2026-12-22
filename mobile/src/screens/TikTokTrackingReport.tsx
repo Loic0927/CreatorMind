@@ -12,6 +12,7 @@ import { getTikTokTrackedPost, getTikTokTrackedPosts, refreshTikTokTrackedPost }
 import { colors } from "../theme/colors";
 import { TikTokAnalysisRow, TikTokMetricKey, TikTokTrackedPost } from "../types";
 import { splitPostCaption } from "../../../shared/postCaption";
+import { formatAnalysisAge } from "../../../shared/analysisAge";
 
 const labels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -148,7 +149,7 @@ export function TikTokTrackingReport({
               <View style={styles.heroText}>
                 <PostCaption key={post.id} value={post.caption} fallback="TikTok post" />
                 <AnalysisPostMeta
-                  description={`${shortDate(post.published_at)} · Video · ${analysis?.age_days ?? 0} days`}
+                  description={`${shortDate(post.published_at)} · Video · ${formatAnalysisAge(analysis?.age_days ?? 0)}`}
                   refreshed={cooldown}
                   disabled={pending}
                   onRefresh={waitingForAnalysis ? undefined : report.refresh}

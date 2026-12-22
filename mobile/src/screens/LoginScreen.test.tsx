@@ -5,6 +5,8 @@ import { Login } from "../../App";
 import { requestLoginCode, verifyLoginCode } from "../services/auth";
 
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(), maybeCompleteAuthSession: jest.fn() }));
+jest.mock("./CreateScreen", () => ({ CreateScreen: () => null }));
+jest.mock("./TrackingReportScreen", () => ({ TrackingReportScreen: () => null }));
 jest.mock("../services/auth", () => ({
   getSession: jest.fn().mockResolvedValue(null),
   logout: jest.fn(),

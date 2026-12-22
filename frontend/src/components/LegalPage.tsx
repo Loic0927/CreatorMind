@@ -30,11 +30,13 @@ export function LegalEmail() {
 export function LegalPage({
   title,
   summary,
+  lastUpdated = LEGAL_LAST_UPDATED,
   emailOnly = false,
   children,
 }: {
   title: string;
   summary: ReactNode;
+  lastUpdated?: string;
   emailOnly?: boolean;
   children: ReactNode;
 }) {
@@ -45,7 +47,7 @@ export function LegalPage({
           Post Bridge
         </Link>
         <h1 className="mt-5 text-4xl font-black">{title}</h1>
-        <p className="mt-3 text-ink-soft">Last updated: {LEGAL_LAST_UPDATED}</p>
+        <p className="mt-3 text-ink-soft">Last updated: {lastUpdated}</p>
         <p className="mt-1 text-ink-soft">
           Contact: <LegalEmail />
           {!emailOnly && " — WANG, WEI trading as Post Bridge, South Brisbane QLD 4101, Australia"}

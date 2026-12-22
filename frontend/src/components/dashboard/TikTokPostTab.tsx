@@ -9,6 +9,7 @@ import { AnalysisPostMeta, FindingsGrid, Headline, UsualRangeCard } from "@/comp
 import { PostComparisonFeedback, PostSummarySections } from "@/components/dashboard/PostSummarySections";
 import { PostCaption } from "@/components/dashboard/PostCaption";
 import { summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
+import { formatAnalysisAge } from "../../../../shared/analysisAge";
 
 const metricLabels: Record<TikTokMetricKey, string> = {
   views: "Views",
@@ -80,7 +81,7 @@ export function TikTokPostTab({
               <div className="flex min-w-0 flex-1 flex-col">
                 <PostCaption key={post.id} value={post.caption} fallback="TikTok post" />
                 <AnalysisPostMeta
-                  description={`${post.published_at ? shortDate(post.published_at) : "Date unavailable"} · Video · ${analysis?.age_days ?? 0} days`}
+                  description={`${post.published_at ? shortDate(post.published_at) : "Date unavailable"} · Video · ${formatAnalysisAge(analysis?.age_days ?? 0)}`}
                   refreshed={cooldown}
                   disabled={pending}
                   onRefresh={waitingForAnalysis ? undefined : refresh}

@@ -19,6 +19,7 @@ import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport 
 import { DashboardPlatform, PlatformNavigator } from "../components/PlatformNavigator";
 import { TikTokTrackingReport } from "./TikTokTrackingReport";
 import { splitPostCaption } from "../../../shared/postCaption";
+import { formatAnalysisAge } from "../../../shared/analysisAge";
 import { formatVideoWatch, videoWatchLabel } from "../../../shared/videoWatch";
 
 const labels: Record<MetricKey, string> = {
@@ -211,7 +212,7 @@ function InstagramTrackingReport({
                 <View style={styles.heroText}>
                   <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
                   <AnalysisPostMeta
-                    description={`${new Date(post.media.published_at).toLocaleDateString()} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
+                    description={`${new Date(post.media.published_at).toLocaleDateString()} · ${analysis?.media_format ?? "Post"} · ${formatAnalysisAge(analysis?.age_days ?? 0)}`}
                     refreshed={cooldown}
                     onRefresh={waitingForAnalysis ? undefined : report.refresh}
                   />

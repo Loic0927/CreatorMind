@@ -294,7 +294,7 @@ describe("TrackingReportScreen", () => {
       "same_age",
       "Carousel",
       9,
-      "This post is 1 days old, so it's compared with other Carousels at the same age. Comparison needs at least 6 of them with data from that age — 6 of 6 available so far. Check back as more data comes in.",
+      "This post is 1 day old, so it's compared with other Carousels at the same age. Comparison needs at least 6 of them with data from that age — 6 of 6 available so far. Check back as more data comes in.",
     ],
     [
       "too_few_posts",

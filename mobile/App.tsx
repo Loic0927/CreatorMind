@@ -16,6 +16,7 @@ import {
 import { StatusBar } from "expo-status-bar";
 import * as WebBrowser from "expo-web-browser";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { LoadingAnimation } from "./src/components/LoadingAnimation";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { CreateScreen } from "./src/screens/CreateScreen";
 import { InsightsScreen } from "./src/screens/InsightsScreen";
@@ -59,6 +60,7 @@ function AppContent() {
   const [restoring, setRestoring] = useState(true);
   const [screen, setScreen] = useState<AppScreen>("home");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [generatingCaption, setGeneratingCaption] = useState(false);
   const [selected, setSelected] = useState<TrackedPost | null>(null);
   const [selectedTikTok, setSelectedTikTok] = useState<TikTokTrackedPost | null>(null);
   const [analyzePlatform, setAnalyzePlatform] = useState<"Instagram" | "TikTok">("Instagram");
@@ -114,13 +116,26 @@ function AppContent() {
   return (
     <View style={[styles.safe, { paddingTop: insets.top }]}>
       <StatusBar style="dark" />
-      <KeyboardAvoidingView style={styles.appContent} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardAvoidingView
+        style={styles.appContent}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        pointerEvents={generatingCaption ? "none" : "auto"}
+        accessibilityElementsHidden={generatingCaption}
+        importantForAccessibility={generatingCaption ? "no-hide-descendants" : "auto"}
+      >
         <View style={styles.body}>
           {screen === "home" && (
             <HomeScreen accessToken={session.accessToken} onOpen={openPost} onOpenTikTok={openTikTokPost} />
           )}
           {screen === "create" && (
-            <CreateScreen draft={draft} setDraft={setDraft} connection={connection} accessToken={session.accessToken} />
+            <CreateScreen
+              draft={draft}
+              setDraft={setDraft}
+              connection={connection}
+              accessToken={session.accessToken}
+              generating={generatingCaption}
+              setGenerating={setGeneratingCaption}
+            />
           )}
           {screen === "analyze" && (
             <TrackingReportScreen
@@ -178,6 +193,13 @@ function AppContent() {
           ))}
         </View>
       </KeyboardAvoidingView>
+      {generatingCaption ? (
+        <View accessibilityViewIsModal style={styles.captionLoadingBackdrop}>
+          <View style={styles.captionLoadingCard}>
+            <LoadingAnimation label="Creating your post" />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -461,6 +483,20 @@ const styles = StyleSheet.create({
   center: { alignItems: "center", justifyContent: "center" },
   appContent: { flex: 1 },
   body: { flex: 1 },
+  captionLoadingBackdrop: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.overlay,
+    padding: 24,
+  },
+  captionLoadingCard: {
+    minWidth: 216,
+    padding: 24,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+  },
   nav: {
     minHeight: 70,
     flexDirection: "row",

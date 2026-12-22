@@ -1,3 +1,4 @@
+
 """Provider-neutral publication contract and the first Instagram adapter."""
 
 import base64

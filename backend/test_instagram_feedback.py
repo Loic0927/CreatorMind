@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+import re
 import struct
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -168,18 +169,17 @@ def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, la
     summary = report.summary_template(facts)
     assert report._find(facts, "video_watch") is None
     content = summary.insights[0]
-    assert summary.verdict == f"This {label}’s save rate was above the same-format median (1.5% vs 0.55% of reach)."
-    assert "Three small pots" in content.observation
-    assert "Three plants for a shady balcony" not in content.observation
-    assert "What I grew this weekend" in content.observation
+    assert summary.verdict.startswith(f"This {label}’s save rate was above the same-format median (1.5% vs 0.55% of reach)")
+    assert "share rate was near the same-format median (0.3% vs 0.3% of reach)" in summary.verdict
     measured = report._get(facts, "summary_signals")["evidence"]["measured_signals"]
     assert measured["profile visit rate"] == "0.4%" and measured["profile-visit-to-follow conversion"] == "25%"
-    assert "#balconygarden" in content.meaning
-    assert "caption opens" in content.meaning
-    assert ("carousel swipe completion" in content.meaning) == (media_type == "CAROUSEL_ALBUM")
-    assert content.meaning.count("can’t assess") == 1
-    assert "Three small pots" not in summary.next_test
-    assert "watch time" not in summary.model_dump_json() and "video completion" not in summary.model_dump_json()
+    assert "#balconygarden" in content.observation
+    visible = summary.model_dump_json()
+    for omitted in (
+        "Three small pots", "Three plants for a shady balcony", "What I grew this weekend", "caption opens",
+        "carousel swipe completion", "can’t assess", "watch time", "video completion", "profile visit rate",
+    ):
+        assert omitted not in visible
     assert report._validate_summary_interpretation(
         {"interpretation": "Watch time appeared strong.", "next_test": "Bring the three small pots into focus."}, facts
     ) == (None, "unsupported_signal")
@@ -194,7 +194,7 @@ def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, la
     ],
 )
 def test_reel_verdict_uses_normalized_median_even_inside_peer_min_max(saves, reach, expected):
-    selected = _item(saves=saves, reach=reach, shares=None)
+    selected = _item(saves=saves, reach=reach, shares=None, comments=None)
     peers = [_item("low", saves=5), _item("median", saves=6), _item("high", saves=100)]
     for item in [selected, *peers]:
         item["media"].media_type = "REELS"
@@ -213,7 +213,7 @@ def test_summary_does_not_expose_internal_terms_in_source_excerpts_or_hashtags()
     visible = " ".join(
         [summary.verdict, summary.insights[0].observation, summary.insights[0].meaning, summary.next_test]
     )
-    assert "Paper star" in visible
+    assert summary.verdict.startswith("This Instagram photo post")
     assert not report.INTERNAL_SUMMARY_LABEL.search(visible)
 
 
@@ -447,11 +447,13 @@ def test_report_uses_cached_video_durations_for_a_same_format_median(cache, monk
         "includes_replays": False,
     }
     summary = result["summary_sections"]
-    assert "averaged 9 seconds watched" in summary["verdict"] and "at 14 seconds" in summary["verdict"]
+    assert "estimated average watch ratio was below the same-format median (30% vs 50%)" in summary["verdict"]
+    assert "save rate was above the same-format median (10% vs 0.4% of reach)" in summary["verdict"]
     detail = summary["insights"][0]
-    assert "first two seconds" in detail["observation"] and "paper shape" in detail["observation"]
+    assert "The reveal at 14 seconds follows the 9-second average watch time" in detail["observation"]
+    assert "the setup may run long" in detail["observation"]
+    assert "paper shape" not in detail["observation"]
     assert "late subject cue" in detail["meaning"]
-    assert "estimated average watch ratio was below the same-format median (30% vs 50%)" in detail["meaning"]
     assert "preview the main reveal" in summary["next_test"]
     facts = report.build_summary_facts(selected, "", _comments(), selected_observation)
     assert report._validate_summary_interpretation(
@@ -497,6 +499,35 @@ def test_verdict_is_determined_by_chart_rows(statuses, verdict):
     assert report.comparison_verdict([{"status": status} for status in statuses]) == verdict
 
 
+def test_previous_summary_cache_keeps_comparison_ready_but_regenerates_visible_text(cache):
+    entries, repository = cache
+    selected = _item()
+    snapshots = (selected["latest"].id,)
+    facts = report.build_summary_facts(selected, "", _comments())
+    version = "instagram-summary-sections-v9"
+    old = report.summary_template(facts).model_copy(update={"verdict": "This video post can’t assess the hook."})
+    identity = report.feedback._fact("snapshot_identity", "cache_metadata", {"snapshot_ids": list(snapshots)}, "", False)
+    entries["user", "summary:selected"] = SimpleNamespace(
+        id="previous-summary",
+        created_at=NOW,
+        prompt_version=version,
+        input_hash=report._sections_input_hash(
+            report._summary_prompt_facts(facts), version, False, snapshot_identity=snapshots
+        ),
+        provider="template",
+        model_name=report.NO_CONSENT_TEMPLATE_MODEL,
+        text=old.model_dump_json(),
+        facts_json=[identity],
+    )
+    assert report._ready_cached_summary(repository.get_text_cache("user", "summary:selected"), selected, False) == old
+    updated = report._generate_sections(
+        "user", "selected", facts, report.InstagramSummarySections,
+        consented=False, retry_template_fallback=False, snapshot_identity=snapshots,
+    )
+    assert updated.verdict.startswith("This Instagram Reel")
+    assert entries["user", "summary:selected"].prompt_version == report.SUMMARY_PROMPT_VERSION
+
+
 def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeypatch):
     entries, repository = cache
     selected = _item(views=1800, saves=0)
@@ -526,7 +557,8 @@ def test_refresh_writes_deterministic_sections_only_when_eligible(cache, monkeyp
     assert summary.provider == "template"
     sections = report.InstagramSummarySections.model_validate_json(summary.text)
     assert {"hashtags_note", "comments_note"}.isdisjoint(sections.model_dump())
-    assert all(item.meaning for item in sections.insights)
+    assert sections.verdict.startswith("This Instagram Reel")
+    assert len(sections.insights) == 1 and sections.insights[0].observation and sections.next_test
     assert report._get(summary.facts_json, "media_analysis")["evidence"]["reason"] == "no_consent"
 
     items.append(peers[-1])
@@ -632,7 +664,7 @@ _VIDEO_INTERPRETATION = {
     ("avg_ms", "moment", "topic", "relation", "expected"),
     [
         (9_000, 14, 11, "after", "the setup may run long"),
-        (21_000, 14, 4, "before", "could be the hook"),
+        (21_000, 14, 4, "before", "could be what draws viewers in"),
         (9_000, 4, 3, "before", "estimated average watch ratio"),
         (14_000, 14, 14, "at", "estimated average watch ratio"),
         (None, 14, 10, None, "save rate"),
@@ -643,7 +675,10 @@ def test_video_summary_uses_only_available_timeline_relationships(avg_ms, moment
     selected = _item(average_watch_time_ms=avg_ms, total_watch_time_ms=None)
     media = _media_fact(duration=30, moment=moment)
     media["evidence"]["topic_clear_by_seconds"] = topic
-    facts = report.build_summary_facts(selected, "", _comments(), media)
+    peers = [_item("p1", average_watch_time_ms=15_000), _item("p2", average_watch_time_ms=18_000)]
+    facts = report.build_summary_facts(
+        selected, "", _comments(), media, items=peers, now=NOW, peer_video_durations={"p1": 30, "p2": 30}
+    )
     timeline = report._get(report._summary_prompt_facts(facts), "summary_signals")["evidence"]["timeline"]
     assert timeline["duration_seconds"] == 30
     assert timeline.get("key_moment_seconds") == moment
@@ -657,8 +692,8 @@ def test_video_summary_uses_only_available_timeline_relationships(avg_ms, moment
             "at" if topic == average else "before" if topic < average else "after"
         )
     summary = report.summary_template(facts)
-    assert expected in summary.verdict
-    assert "most viewers" not in summary.verdict
+    assert expected in summary.model_dump_json()
+    assert "most viewers" not in summary.model_dump_json()
 
 
 @pytest.mark.parametrize(
@@ -670,6 +705,19 @@ def test_video_summary_uses_only_available_timeline_relationships(avg_ms, moment
         ("The reveal arrives at 17 seconds.", "numbers_not_supplied"),
         ("The reveal arrives at seventeen seconds.", "numbers_not_supplied"),
         ("At 9 seconds, most viewers had already left.", "unsupported_signal"),
+        ("The reveal comes too late to hold attention.", "unhedged_summary_claim"),
+        ("The reveal may come too late to hold attention.", None),
+        ("Could make the transformation easier to follow.", "summary_grammar"),
+        ("The opening raises a question. Shows the payoff.", "summary_grammar"),
+        ("In the opening, shows the payoff.", "summary_grammar"),
+        ("The caption was posted 1 days ago.", "summary_grammar"),
+        ("The estimated watch ratio was 21.013%.", "numbers_not_supplied"),
+        ("We can’t assess the hook.", "unsupported_signal"),
+        ("This video post raises a question.", "unsupported_signal"),
+        ("This TikTok video offers a clear payoff.", "unsupported_signal"),
+        ("A paper shape is held up in the opening.", "repeated_summary_excerpt"),
+        ("The folded paper opens into a star during the change.", "repeated_summary_excerpt"),
+        ("The star is held in frame during the ending.", "repeated_summary_excerpt"),
         ("The setup is slow. The reveal is clear. The ending is short.", "schema"),
     ],
 )
@@ -679,6 +727,49 @@ def test_video_interpretation_time_references_must_match_the_supplied_timeline(s
         report._validate_summary_interpretation(_VIDEO_INTERPRETATION | {"interpretation": statement}, facts)[1]
         == reason
     )
+
+
+@pytest.mark.parametrize("media_type", ["REELS", "VIDEO"])
+@pytest.mark.parametrize(("interaction", "label"), [("saves", "save"), ("shares", "share"), ("comments", "comment")])
+def test_reel_verdict_combines_estimated_watch_and_normalized_interaction(media_type, interaction, label):
+    row = dict.fromkeys(("saves", "shares", "comments"))
+    selected = _item(reach=3000, average_watch_time_ms=13_711, **(row | {interaction: 20}))
+    peers = [
+        _item("one", average_watch_time_ms=15_000, **(row | {interaction: 10})),
+        _item("two", average_watch_time_ms=16_000, **(row | {interaction: 20})),
+    ]
+    for item in [selected, *peers]:
+        item["media"].media_type = media_type
+    facts = report.build_summary_facts(
+        selected, "", _comments(), _media_fact(duration=30), items=peers, now=NOW,
+        peer_video_durations={"one": 30, "two": 30},
+    )
+    summary = report.summary_template(facts)
+    assert summary.verdict.startswith("This Instagram Reel’s estimated average watch ratio")
+    assert "(45.7% vs 51.67%)" in summary.verdict
+    assert f"{label} rate was below the same-format median (0.67% vs 1.5% of reach)" in summary.verdict
+    assert not re.search(r"\d+\.\d{3,}%|video post", summary.model_dump_json())
+
+
+def test_reel_skips_signals_when_reach_or_same_format_median_is_missing():
+    selected = _item(average_watch_time_ms=9_000, reach=None)
+    peers = [_item("one", average_watch_time_ms=15_000), _item("two", average_watch_time_ms=18_000)]
+    facts = report.build_summary_facts(
+        selected, "", _comments(), _media_fact(duration=30), items=peers, now=NOW,
+        peer_video_durations={"one": 30},
+    )
+    visible = report.summary_template(facts).model_dump_json()
+    for omitted in ("watch time", "watch ratio", "save rate", "share rate", "comment rate", "can't assess", "can’t assess"):
+        assert omitted not in visible
+    assert "This Instagram Reel" in visible
+
+
+def test_summary_percentages_keep_replays_visible_without_extra_decimal_places():
+    from backend.services.post_summary import _display
+
+    assert _display("estimated_watch_pct", 100.003) == "over 100% including replays"
+    assert _display("estimated_watch_pct", 118.456) == "118.46% including replays"
+    assert _display("shares", 0.0019) == "under 0.01%"
 
 
 def test_summary_excerpt_prefers_clauses_and_drops_dangling_words():
@@ -733,10 +824,7 @@ def test_summary_rejects_an_edit_about_props_present_only_in_creator_settings(ca
     )
     assert len(calls) == 2 and "unanchored_content_action" in calls[1]
     assert entries["user", "summary:selected"].provider == "gemini"
-    assert (
-        summary.next_test
-        == "For the next demonstration, preview “The phone displays the photo in close-up” in the opening."
-    )
+    assert summary.next_test == "For the next demonstration, preview the ending in the opening."
     assert "coin" not in summary.next_test and "cup" not in summary.next_test
 
 
@@ -902,8 +990,9 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
     media_fact = entries["user", "media_analysis:selected"].facts_json[0]
     if media_available:
         assert media_fact["evidence"]["duration_seconds"] == 20
-        assert "paper shape" in result.insights[0].observation
-        assert "averaged 9 seconds watched" in result.verdict and "at 14 seconds" in result.verdict
+        assert "paper shape" not in result.insights[0].observation
+        assert result.insights[0].observation == _VIDEO_INTERPRETATION["interpretation"]
+        assert result.verdict.startswith("This Instagram Reel")
     else:
         assert media_fact["evidence"]["reason"] == "too_large"
 
@@ -1211,9 +1300,9 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
     assert instructions[0] == report.SUMMARY_INSTRUCTIONS
     assert f"Previous response rejected ({failure}): {report._RETRY_GUIDANCE[failure]}" in instructions[1]
     assert entries["user", "summary:selected"].provider == "template"
-    assert 1 <= len(result.insights) <= 3 and all(item.meaning for item in result.insights)
+    assert len(result.insights) == 1 and result.insights[0].observation
     assert "Recorded metrics:" not in result.model_dump_json()
-    assert "Instagram video post" in result.verdict
+    assert "Instagram Reel" in result.verdict
     assert not report.INTERNAL_SUMMARY_LABEL.search(result.insights[0].meaning)
 
 
@@ -1236,7 +1325,7 @@ def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monke
     analysis = build_post_analysis(selected, [], summary=None, audience_comments={}, now=NOW)
     pending = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert pending["summary_status"] == "pending"
-    assert all(item["meaning"] for item in pending["summary_sections"]["insights"])
+    assert pending["summary_sections"]["insights"][0]["observation"]
     report._generate_sections(
         "user",
         "selected",
@@ -1249,4 +1338,4 @@ def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monke
     result = report.report_feedback(repository, "user", "selected", selected, analysis, True, NOW)
     assert entries["user", "summary:selected"].provider == "template"
     assert result["summary_status"] == "ready"
-    assert "A tutorial" in result["summary_sections"]["insights"][0]["observation"]
+    assert "A tutorial" not in result["summary_sections"]["insights"][0]["observation"]

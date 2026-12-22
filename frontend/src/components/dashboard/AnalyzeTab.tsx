@@ -22,6 +22,7 @@ import { PostComparisonFeedback, PostSummarySections } from "@/components/dashbo
 import { PostCaption } from "@/components/dashboard/PostCaption";
 import { comparisonUnavailableMessage, summaryWaitingMessage, useAnalysisReport } from "@/lib/instagram-report";
 import { splitPostCaption } from "../../../../shared/postCaption";
+import { formatAnalysisAge } from "../../../../shared/analysisAge";
 import { formatVideoWatch, videoWatchLabel } from "../../../../shared/videoWatch";
 
 const deletedMediaCodes = ["media_not_found", "instagram_media_unavailable"];
@@ -261,7 +262,7 @@ export function AnalyzeTab({
               <div className="flex min-w-0 flex-1 flex-col">
                 <PostCaption key={post.tracking.id} value={post.media.caption} fallback="Instagram post" />
                 <AnalysisPostMeta
-                  description={`${shortDate(post.media.published_at)} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
+                  description={`${shortDate(post.media.published_at)} · ${analysis?.media_format ?? "Post"} · ${formatAnalysisAge(analysis?.age_days ?? 0)}`}
                   refreshed={cooldown}
                   onRefresh={waitingForAnalysis ? undefined : report.refresh}
                 />
