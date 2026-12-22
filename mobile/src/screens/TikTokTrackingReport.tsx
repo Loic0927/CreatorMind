@@ -79,7 +79,7 @@ export function TikTokTrackingReport({
   };
 
   const analysis = post?.analysis;
-  const waitingForSummary = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
+  const waitingForAnalysis = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
   if (!postId) {
     return (
       <ScrollView contentContainerStyle={styles.content}>
@@ -151,19 +151,21 @@ export function TikTokTrackingReport({
                   description={`${shortDate(post.published_at)} · Video · ${analysis?.age_days ?? 0} days`}
                   refreshed={cooldown}
                   disabled={pending}
-                  onRefresh={report.refresh}
+                  onRefresh={waitingForAnalysis ? undefined : report.refresh}
                 />
               </View>
             </View>
-            <View style={styles.metrics}>
-              <Headline label="Views" value={count(post.views)} />
-              <Headline label="Likes" value={count(post.likes)} />
-              <Headline label="Engagement" value={rate(post.engagement_rate)} />
-            </View>
+            {!waitingForAnalysis ? (
+              <View style={styles.metrics}>
+                <Headline label="Views" value={count(post.views)} />
+                <Headline label="Likes" value={count(post.likes)} />
+                <Headline label="Engagement" value={rate(post.engagement_rate)} />
+              </View>
+            ) : null}
           </View>
-          {analysis && (waitingForSummary || analysis.summary_sections || analysis.summary) ? (
+          {analysis && (waitingForAnalysis || analysis.summary_sections || analysis.summary) ? (
             <Card title="Summary">
-              {waitingForSummary ? (
+              {waitingForAnalysis ? (
                 <Text style={styles.muted}>{summaryWaitingMessage(analysis.summary_available_at)}</Text>
               ) : analysis.summary_sections ? (
                 <PostSummarySections summary={analysis.summary_sections} />
@@ -174,34 +176,38 @@ export function TikTokTrackingReport({
               )}
             </Card>
           ) : null}
-          {analysis?.comparable ? (
+          {!waitingForAnalysis ? (
             <>
-              <View style={styles.findings}>
-                <Finding title="STANDS OUT" rows={analysis.stands_out} empty="Nothing above the usual range" />
-                <Finding title="WEAKER" rows={analysis.weaker} empty="Nothing below the usual range" weaker />
-              </View>
-              <Card title="Usual range">
-                {analysis.usual_ranges.map((row) => (
-                  <Range key={row.metric} row={row} />
-                ))}
+              {analysis?.comparable ? (
+                <>
+                  <View style={styles.findings}>
+                    <Finding title="STANDS OUT" rows={analysis.stands_out} empty="Nothing above the usual range" />
+                    <Finding title="WEAKER" rows={analysis.weaker} empty="Nothing below the usual range" weaker />
+                  </View>
+                  <Card title="Usual range">
+                    {analysis.usual_ranges.map((row) => (
+                      <Range key={row.metric} row={row} />
+                    ))}
+                  </Card>
+                </>
+              ) : (
+                <Card>
+                  <Text style={styles.muted}>Track at least two other TikTok posts to compare their usual ranges.</Text>
+                </Card>
+              )}
+              {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
+                <PostComparisonFeedback comparison={analysis.comparison_feedback} />
+              ) : pending && analysis?.comparison_feedback_status === "pending" ? (
+                <PostComparisonFeedback message="Your comparison is being prepared." />
+              ) : null}
+              <Card title="Audience comments">
+                <Text style={styles.body}>
+                  {analysis?.audience_comments.message ??
+                    "TikTok Display API provides the public comment count, but not comment text."}
+                </Text>
               </Card>
             </>
-          ) : !waitingForSummary ? (
-            <Card>
-              <Text style={styles.muted}>Track at least two other TikTok posts to compare their usual ranges.</Text>
-            </Card>
           ) : null}
-          {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
-            <PostComparisonFeedback comparison={analysis.comparison_feedback} />
-          ) : pending && analysis?.comparison_feedback_status === "pending" ? (
-            <PostComparisonFeedback message="Your comparison is being prepared." />
-          ) : null}
-          <Card title="Audience comments">
-            <Text style={styles.body}>
-              {analysis?.audience_comments.message ??
-                "TikTok Display API provides the public comment count, but not comment text."}
-            </Text>
-          </Card>
         </>
       )}
     </ScrollView>

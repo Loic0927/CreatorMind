@@ -135,6 +135,7 @@ function InstagramTrackingReport({
     onBack?.();
   };
   const analysis = post?.analysis;
+  const waitingForAnalysis = analysis?.summary_status === "waiting_24h";
   const summary = analysis?.summary_sections;
   const comparison =
     analysis?.summary_status === "ready" || analysis?.comparison_feedback_status === "ready"
@@ -211,99 +212,112 @@ function InstagramTrackingReport({
                   <AnalysisPostMeta
                     description={`${new Date(post.media.published_at).toLocaleDateString()} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
                     refreshed={cooldown}
-                    onRefresh={report.refresh}
+                    onRefresh={waitingForAnalysis ? undefined : report.refresh}
                   />
                 </View>
               </View>
-              <View style={styles.metrics}>
-                <Headline label="Reach" value={count(post.latest?.reach)} />
-                <Headline label="Views" value={count(post.latest?.views)} />
-                <Headline label="Engagement rate" value={rate(post.latest?.engagement_rate)} />
-              </View>
+              {!waitingForAnalysis ? (
+                <View style={styles.metrics}>
+                  <Headline label="Reach" value={count(post.latest?.reach)} />
+                  <Headline label="Views" value={count(post.latest?.views)} />
+                  <Headline label="Engagement rate" value={rate(post.latest?.engagement_rate)} />
+                </View>
+              ) : null}
             </View>
-            {analysis && (summary || analysis.summary_status === "waiting_24h") ? (
+            {summary || waitingForAnalysis ? (
               <Card title="Summary">
-                {summary ? (
+                {waitingForAnalysis ? (
+                  <Text style={styles.muted}>{summaryWaitingMessage(analysis?.summary_available_at)}</Text>
+                ) : summary ? (
                   <PostSummarySections summary={summary} />
-                ) : (
-                  <Text style={styles.muted}>{summaryWaitingMessage(analysis.summary_available_at)}</Text>
-                )}
+                ) : null}
               </Card>
             ) : null}
-            {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
+            {!waitingForAnalysis ? (
               <>
-                <View style={styles.findings}>
-                  <Finding
-                    title="STANDS OUT"
-                    tone="positive"
-                    rows={analysis.stands_out}
-                    empty="Nothing above the usual range"
-                  />
-                  <Finding title="WEAKER" tone="weaker" rows={analysis.weaker} empty="Nothing below the usual range" />
-                </View>
-                <Card title="Usual range">
-                  {analysis.usual_ranges.map((row) => (
-                    <Range key={row.metric} row={row} />
-                  ))}
-                </Card>
-              </>
-            ) : !analysis?.comparable ? (
-              <View style={styles.card}>
-                <Text style={styles.muted}>{comparisonUnavailableMessage(analysis)}</Text>
-              </View>
-            ) : null}
-            {analysis?.comparable ? (
-              <PostComparisonFeedback
-                comparison={comparison}
-                message={
-                  analysis.summary_status !== "ready"
-                    ? "This comparison will appear after the summary is ready."
-                    : analysis.comparison_feedback_status === "pending"
-                      ? "Your comparison is being prepared."
-                      : "There isn’t enough shared metric data to show a comparison yet."
-                }
-              />
-            ) : null}
-            {analysis ? (
-              <Card title="Audience comments">
-                <Text style={styles.body}>
-                  {analysis.audience_comments.description ??
-                    analysis.audience_comments.message ??
-                    "Audience comments are not available yet."}
-                </Text>
-                {analysis.audience_comments.state === "consent_required" ? (
-                  <Pressable onPress={() => setConsentModalVisible(true)} style={styles.aiButton}>
-                    <Text style={styles.aiButtonText}>Review AI data use</Text>
-                  </Pressable>
-                ) : null}
-                {analysis.audience_comments.items?.length ? (
+                {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
                   <>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: showComments }}
-                      onPress={() => setShowComments((current) => !current)}
-                      style={styles.commentsToggle}
-                    >
-                      <Text style={styles.link}>
-                        {showComments ? "Hide comments" : `Show comments (${analysis.audience_comments.items.length})`}
-                      </Text>
-                    </Pressable>
-                    {showComments ? (
-                      <View style={styles.commentsList}>
-                        {analysis.audience_comments.items.map((comment) => (
-                          <View key={`${comment.timestamp}-${comment.text}`} style={styles.comment}>
-                            <Text style={styles.body}>{comment.text}</Text>
-                            <Text style={styles.muted}>
-                              {new Date(comment.timestamp).toLocaleDateString()} · {comment.like_count}{" "}
-                              {comment.like_count === 1 ? "like" : "likes"}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    ) : null}
+                    <View style={styles.findings}>
+                      <Finding
+                        title="STANDS OUT"
+                        tone="positive"
+                        rows={analysis.stands_out}
+                        empty="Nothing above the usual range"
+                      />
+                      <Finding
+                        title="WEAKER"
+                        tone="weaker"
+                        rows={analysis.weaker}
+                        empty="Nothing below the usual range"
+                      />
+                    </View>
+                    <Card title="Usual range">
+                      {analysis.usual_ranges.map((row) => (
+                        <Range key={row.metric} row={row} />
+                      ))}
+                    </Card>
                   </>
+                ) : !analysis?.comparable ? (
+                  <View style={styles.card}>
+                    <Text style={styles.muted}>{comparisonUnavailableMessage(analysis)}</Text>
+                  </View>
                 ) : null}
-              </Card>
+                {analysis?.comparable ? (
+                  <PostComparisonFeedback
+                    comparison={comparison}
+                    message={
+                      analysis.summary_status !== "ready"
+                        ? "This comparison will appear after the summary is ready."
+                        : analysis.comparison_feedback_status === "pending"
+                          ? "Your comparison is being prepared."
+                          : "There isn’t enough shared metric data to show a comparison yet."
+                    }
+                  />
+                ) : null}
+                {analysis ? (
+                  <Card title="Audience comments">
+                    <Text style={styles.body}>
+                      {analysis.audience_comments.description ??
+                        analysis.audience_comments.message ??
+                        "Audience comments are not available yet."}
+                    </Text>
+                    {analysis.audience_comments.state === "consent_required" ? (
+                      <Pressable onPress={() => setConsentModalVisible(true)} style={styles.aiButton}>
+                        <Text style={styles.aiButtonText}>Review AI data use</Text>
+                      </Pressable>
+                    ) : null}
+                    {analysis.audience_comments.items?.length ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded: showComments }}
+                          onPress={() => setShowComments((current) => !current)}
+                          style={styles.commentsToggle}
+                        >
+                          <Text style={styles.link}>
+                            {showComments
+                              ? "Hide comments"
+                              : `Show comments (${analysis.audience_comments.items.length})`}
+                          </Text>
+                        </Pressable>
+                        {showComments ? (
+                          <View style={styles.commentsList}>
+                            {analysis.audience_comments.items.map((comment) => (
+                              <View key={`${comment.timestamp}-${comment.text}`} style={styles.comment}>
+                                <Text style={styles.body}>{comment.text}</Text>
+                                <Text style={styles.muted}>
+                                  {new Date(comment.timestamp).toLocaleDateString()} · {comment.like_count}{" "}
+                                  {comment.like_count === 1 ? "like" : "likes"}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </Card>
+                ) : null}
+              </>
             ) : null}
           </>
         )}

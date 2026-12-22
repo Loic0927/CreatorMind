@@ -33,7 +33,7 @@ export function TikTokPostTab({
   const refreshPost = useCallback((id: string) => refreshTikTokTrackedPost(session, id), [session]);
   const { post, error, pending, cooldown, refresh, retry } = useAnalysisReport(trackedId, load, refreshPost);
   const analysis = post?.analysis;
-  const waitingForSummary = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
+  const waitingForAnalysis = analysis?.summary_status === "waiting_24h" || analysis?.summary_status === "none";
 
   return (
     <section className="mx-auto w-full max-w-[720px]">
@@ -83,20 +83,22 @@ export function TikTokPostTab({
                   description={`${post.published_at ? shortDate(post.published_at) : "Date unavailable"} · Video · ${analysis?.age_days ?? 0} days`}
                   refreshed={cooldown}
                   disabled={pending}
-                  onRefresh={refresh}
+                  onRefresh={waitingForAnalysis ? undefined : refresh}
                 />
               </div>
             </div>
-            <div className="mt-5 grid grid-cols-3 gap-3">
-              <Headline label="Views" value={formatNumber(post.views)} />
-              <Headline label="Likes" value={formatNumber(post.likes)} />
-              <Headline label="Engagement" value={formatRate(post.engagement_rate)} />
-            </div>
+            {!waitingForAnalysis ? (
+              <div className="mt-5 grid grid-cols-3 gap-3">
+                <Headline label="Views" value={formatNumber(post.views)} />
+                <Headline label="Likes" value={formatNumber(post.likes)} />
+                <Headline label="Engagement" value={formatRate(post.engagement_rate)} />
+              </div>
+            ) : null}
           </Card>
-          {analysis && (waitingForSummary || analysis.summary_sections || analysis.summary) ? (
+          {analysis && (waitingForAnalysis || analysis.summary_sections || analysis.summary) ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              {waitingForSummary ? (
+              {waitingForAnalysis ? (
                 <p className="mt-3 text-[15px] leading-5 text-muted">
                   {summaryWaitingMessage(analysis.summary_available_at)}
                 </p>
@@ -107,28 +109,34 @@ export function TikTokPostTab({
               )}
             </Card>
           ) : null}
-          {analysis?.comparable ? (
+          {!waitingForAnalysis ? (
             <>
-              <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} labels={metricLabels} />
-              <UsualRangeCard rows={analysis.usual_ranges} labels={metricLabels} />
+              {analysis?.comparable ? (
+                <>
+                  <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} labels={metricLabels} />
+                  <UsualRangeCard rows={analysis.usual_ranges} labels={metricLabels} />
+                </>
+              ) : (
+                <Card>
+                  <p className="text-sm text-muted">
+                    Track at least two other TikTok posts to compare their usual ranges.
+                  </p>
+                </Card>
+              )}
+              {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
+                <PostComparisonFeedback comparison={analysis.comparison_feedback} />
+              ) : pending && analysis?.comparison_feedback_status === "pending" ? (
+                <PostComparisonFeedback message="Your comparison is being prepared." />
+              ) : null}
+              <Card>
+                <h2 className="text-xl font-black">Audience comments</h2>
+                <p className="mt-4 text-sm text-muted">
+                  {analysis?.audience_comments.message ??
+                    "TikTok Display API provides the public comment count, but not comment text."}
+                </p>
+              </Card>
             </>
-          ) : !waitingForSummary ? (
-            <Card>
-              <p className="text-sm text-muted">Track at least two other TikTok posts to compare their usual ranges.</p>
-            </Card>
           ) : null}
-          {analysis?.comparison_feedback_status === "ready" && analysis.comparison_feedback ? (
-            <PostComparisonFeedback comparison={analysis.comparison_feedback} />
-          ) : pending && analysis?.comparison_feedback_status === "pending" ? (
-            <PostComparisonFeedback message="Your comparison is being prepared." />
-          ) : null}
-          <Card>
-            <h2 className="text-xl font-black">Audience comments</h2>
-            <p className="mt-4 text-sm text-muted">
-              {analysis?.audience_comments.message ??
-                "TikTok Display API provides the public comment count, but not comment text."}
-            </p>
-          </Card>
         </div>
       )}
     </section>

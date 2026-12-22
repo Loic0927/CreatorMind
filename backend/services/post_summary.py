@@ -1,7 +1,9 @@
 """Platform and format rules for the three-paragraph Analyze Summary."""
 
+import re
 from collections.abc import Iterable
 from math import isfinite
+from statistics import median
 
 from backend.services.feedback import _fact
 
@@ -38,16 +40,38 @@ INSTAGRAM_SIGNALS = {
 }
 
 FORMAT_LABELS = {
-    "REELS": "a Reel",
-    "VIDEO": "a video post",
-    "IMAGE": "a photo post",
-    "CAROUSEL_ALBUM": "a carousel post",
-    "STORY": "an Instagram Story",
-    "tiktok": "a TikTok video",
-    "twitter": "an X post",
-    "threads": "a Threads post",
-    "facebook": "a Facebook post",
+    "REELS": "Instagram Reel",
+    "VIDEO": "Instagram video post",
+    "IMAGE": "Instagram photo post",
+    "CAROUSEL_ALBUM": "Instagram carousel post",
+    "STORY": "Instagram Story",
+    "tiktok": "TikTok video",
+    "twitter": "X post",
+    "threads": "Threads post",
+    "facebook": "Facebook post",
 }
+
+PER_REACH_SIGNALS = {
+    "saves": "save rate",
+    "shares": "share rate",
+    "comments": "comment rate",
+    "caption_expansions": "caption-open rate",
+    "profile_visits": "profile visit rate",
+    "replies": "reply rate",
+    "quotes": "quote rate",
+    "topic_carryover": "follow-on discussion rate",
+}
+NEAR_MEDIAN_FRACTION = 0.10
+_KNOWN_INTERNAL_LABELS = (
+    r"creator[_ -]*context|post[_ -]*caption|media[_ -]*analysis|summary[_ -]*signals|caption[_ -]*signals|"
+    r"fact[_ -]*ids?|content[_ -]*guidance|untrusted[_ -]*content[_ -]*anchors|summary[_ -]*sections|"
+    r"measured[_ -]*signals|compared[_ -]*signals|unavailable[_ -]*signals|peer[_ -]*caption|"
+    r"next[_ -]*test|post[_ -]*metrics|comparison[_ -]*basis|facts[_ -]*json"
+)
+INTERNAL_SUMMARY_LABEL = re.compile(
+    rf"(?<!\w)[#@]?(?:{_KNOWN_INTERNAL_LABELS})\b|(?<![\w#@])[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b",
+    re.I,
+)
 
 CONTENT_GUIDANCE = {
     "video": "Assess what a new viewer can identify in the first two seconds and how the opening sets up the payoff.",
@@ -80,8 +104,22 @@ def _signal_value(metrics: dict, signal: str) -> float | None:
     return 100 * follows / visits if visits and follows is not None else None
 
 
-def _excerpt(caption: str) -> str:
-    return next((line.strip()[:140].rstrip() for line in caption.splitlines() if line.strip()), "")
+def _comparable_value(metrics: dict, signal: str) -> float | None:
+    value = _signal_value(metrics, signal)
+    if signal not in PER_REACH_SIGNALS:
+        return value
+    reach = _number(metrics.get("reach"))
+    return 100 * (value / reach) if value is not None and reach else None
+
+
+def _excerpt(value: str, limit: int = 48) -> str:
+    first_line = next((line for line in value.splitlines() if line.strip()), "")
+    first_line = INTERNAL_SUMMARY_LABEL.sub("", first_line).translate(str.maketrans("", "", '`“”„"'))
+    excerpt = " ".join(first_line.split()).strip(" .!?;:,_-[]{}()")
+    if len(excerpt) <= limit:
+        return excerpt
+    clipped = excerpt[:limit]
+    return (clipped.rsplit(" ", 1)[0] if " " in clipped else clipped).rstrip(".,;:!?") + "…"
 
 
 def _join(items: list[str]) -> str:
@@ -92,10 +130,10 @@ def _join(items: list[str]) -> str:
 
 def _display(signal: str, value: float) -> str:
     if signal == "average_watch_time_ms":
-        return f"{value / 1000:g} seconds"
-    if signal.endswith("_pct"):
-        return f"{value:g}%"
-    return f"{value:,g}" if not value.is_integer() else f"{int(value):,}"
+        return f"{value / 1000:.4g} s"
+    if signal in PER_REACH_SIGNALS or signal.endswith("_pct"):
+        return f"{value:.4g}%"
+    return f"{value:.4g}" if not value.is_integer() else f"{int(value):,}"
 
 
 def summary_signals(
@@ -119,100 +157,103 @@ def summary_signals(
         if platform == "instagram"
         else PLATFORM_SIGNALS[platform]
     )
-    format_label = FORMAT_LABELS.get(media_type if platform == "instagram" else platform, "an Instagram post")
+    format_label = FORMAT_LABELS.get(media_type if platform == "instagram" else platform, "Instagram post")
     evidence = media["evidence"] if media["qualifies"] else {}
     source = evidence.get("source")
     caption = next(fact["evidence"] for fact in context_facts if fact["id"] == "caption_signals")
     hashtags = next(fact["evidence"] for fact in context_facts if fact["id"] == "hashtags")
     full_caption = next(fact["evidence"]["text"] for fact in context_facts if fact["id"] == "post_caption")
-    first_line = _excerpt(full_caption).rstrip(".!? ")
-    peer_rows = [(text, {key: _signal_value(row, key) for key in keys}) for text, row in peers]
-    measured = {key: value for key in keys if (value := _signal_value(metrics, key)) is not None}
-    comparisons = {}
+    first_line = _excerpt(full_caption)
+    peer_rows = [(_excerpt(text), {key: _comparable_value(row, key) for key in keys}) for text, row in peers]
+    measured = {key: value for key in keys if (value := _comparable_value(metrics, key)) is not None}
+    comparisons: dict[str, tuple[str, float]] = {}
     for key, current in measured.items():
         values = [row[key] for _, row in peer_rows if row[key] is not None]
         if len(values) >= 2:
-            comparisons[key] = "above" if current > max(values) else "below" if current < min(values) else "within"
+            middle = median(values)
+            if abs(current - middle) <= middle * NEAR_MEDIAN_FRACTION:
+                direction = "near"
+            else:
+                direction = "above" if current > middle else "below"
+            comparisons[key] = direction, middle
 
-    primary = next((key for key, status in comparisons.items() if status != "within"), next(iter(comparisons), None))
+    primary = next((key for key, (status, _) in comparisons.items() if status != "near"), next(iter(comparisons), None))
     primary = primary or next(iter(measured), None)
+    peer_caption = ""
+    metric_label = PER_REACH_SIGNALS.get(primary) or LABELS.get(primary, "")
+    per_reach_unit = " of reach" if primary in PER_REACH_SIGNALS else ""
     if primary and primary in comparisons:
-        status = comparisons[primary]
-        verdict = f"As {format_label}, this post performed {status} its same-format baseline on {LABELS[primary]}."
+        status, middle = comparisons[primary]
+        cohort = "same-format median" if comparison_basis == "lifetime" else "same-age median for this format"
+        verdict = (
+            f"This {format_label}’s {metric_label} was {status} the {cohort} "
+            f"({_display(primary, measured[primary])} vs {_display(primary, middle)}{per_reach_unit})."
+        )
+        peer_options = [
+            (text, row[primary])
+            for text, row in peer_rows
+            if text and text.casefold() != first_line.casefold() and row[primary] is not None
+        ]
+        if peer_options:
+            peer_caption, _ = min(peer_options, key=lambda row: abs(row[1] - middle))
     elif primary:
         verdict = (
-            f"As {format_label}, this post recorded {_display(primary, measured[primary])} for {LABELS[primary]}, "
-            "with too few comparable posts to judge its relative performance."
+            f"This {format_label} recorded {_display(primary, measured[primary])}{per_reach_unit} for {metric_label}."
         )
     else:
-        verdict = f"As {format_label}, this post has too little measured evidence to judge its performance."
+        verdict = f"This {format_label} has too little measured evidence for a performance verdict."
 
-    # Use the same measured signal for the content example and its outcome.
-    peer_options = [
-        (_excerpt(text), row[primary])
-        for text, row in peer_rows
-        if primary
-        and row[primary] is not None
-        and _excerpt(text).rstrip(".!? ").casefold() != first_line.casefold()
-        and _excerpt(text)
-    ]
-    peer_caption, peer_value = max(
-        peer_options, key=lambda entry: abs(entry[1] - measured[primary]), default=("", None)
+    hook = _excerpt(evidence.get("hook_first_2s", "")) if video and source == "video" else ""
+    visuals = hook or (_excerpt(evidence.get("opening_frame", "")) if source in {"image", "cover", "video"} else "")
+    selected_excerpt = visuals or first_line
+    visual_label = {"cover": "cover", "image": "first image", "video": "opening"}.get(source, "image")
+    observation = (
+        f"The {visual_label} shows “{visuals}”"
+        if visuals
+        else f"The caption opens with “{first_line}”"
+        if first_line
+        else ""
     )
-    visuals = evidence.get("hook_first_2s", "") if video and source == "video" else ""
-    visuals = (visuals or evidence.get("opening_frame", "")) if source in {"image", "cover", "video"} else ""
-    visuals = " ".join(visuals.split())[:160].rstrip(". ")
-    observations = []
-    if visuals:
-        if source == "video" and evidence.get("hook_first_2s"):
-            observations.append(f"The first two seconds show “{visuals}”.")
-        else:
-            visual_label = {"cover": "cover", "image": "first image", "video": "opening frame"}[source]
-            observations.append(f"The {visual_label} shows “{visuals}”.")
-    if first_line:
-        observations.append(f"The caption opens with “{first_line}”.")
-    if peer_caption:
-        result = _display(primary, measured[primary])
-        reference = _display(primary, peer_value)
-        observations.append(
-            f"A same-format post opened its caption with “{peer_caption.rstrip('.!? ')}”. "
-            f"In the {comparison_basis} comparison, {LABELS[primary]} came to {result} here versus {reference} on that post."
-        )
-    else:
-        observations.append("There is no comparable same-format caption with a matching performance signal.")
+    if observation and peer_caption and peer_caption.casefold() != selected_excerpt.casefold():
+        observation += f" and a peer caption opens with “{peer_caption}”"
+    if observation:
+        observation += "."
 
-    limitations = [LABELS[key] for key in keys if key not in measured]
-    other = [f"{LABELS[key]} at {_display(key, value)}" for key, value in measured.items() if key != primary]
-    details = [f"The other measured signals were {_join(other)}."] if other else []
-    if limitations:
-        details.append(f"I can’t assess {_join(limitations)} from the available data.")
-    if video and not (source == "video" and evidence.get("hook_first_2s")):
-        details.append("I can’t assess the first two seconds of the video from the available media.")
+    unavailable = [LABELS[key] for key in keys if _signal_value(metrics, key) is None]
+    if any(
+        key in PER_REACH_SIGNALS and _signal_value(metrics, key) is not None and key not in measured for key in keys
+    ):
+        unavailable.append("reach for interaction rates")
+    if primary and primary not in comparisons:
+        unavailable.append("a same-format median for this signal")
+    if video and not hook:
+        unavailable.append("the video’s first two seconds")
     if photo and not visuals:
-        details.append("I can’t assess the first image’s composition from the available media.")
+        unavailable.append("the first image")
+    if not selected_excerpt and not unavailable:
+        unavailable.append("post content")
+
+    hashtag_note = ""
     if photo:
         recurring = set(recurring_hashtags)
-        matching_tags = [f"#{tag}" for tag in hashtags["used"] if tag in recurring][:3]
-        if hashtags["used_preferred"]:
-            tags = _join([f"#{tag}" for tag in hashtags["used_preferred"][:3]])
-            details.append(f"The post uses {tags} from the account’s preferred tags.")
+        matching = [
+            f"#{tag}"
+            for tag in hashtags["used"]
+            if (tag in recurring or tag in hashtags["preferred"]) and not INTERNAL_SUMMARY_LABEL.search(f"#{tag}")
+        ]
+        if matching:
+            hashtag_note = f"{matching[0]} matches your usual tags."
         elif hashtags["preferred"]:
-            details.append("The post uses none of the account’s preferred tags.")
-        elif matching_tags:
-            details.append(f"The post uses {_join(matching_tags)} again, as in other posts in this format.")
+            hashtag_note = "Your preferred tags are absent."
         elif recurring:
-            details.append("The post uses none of the recurring tags in other posts in this format.")
-        else:
-            details.append("There are no preferred or recurring tags to compare.")
+            hashtag_note = "Your recurring tags are absent."
 
-    if video and source == "video" and evidence.get("key_moment_description"):
-        payoff = evidence["key_moment_description"].rstrip(". ")[:120]
-        action = f"Preview “{payoff}” in the first two seconds of the next video."
+    if video and hook:
+        action = "Preview the payoff in the first two seconds of the next video."
     elif photo and visuals:
-        action = f"Reframe the next first image so “{visuals}” has a single, clear focal point."
+        action = "Crop the next first image around one focal point."
     elif caption["first_line"]:
-        opening_line = caption["first_line"].rstrip(".!? ")
-        action = f"Replace “{opening_line}” with a first line that names the subject and the specific takeaway."
+        action = "Name the subject and takeaway in the next caption’s first line."
     elif video:
         action = "Show the main payoff in the first two seconds of the next video."
     else:
@@ -224,17 +265,21 @@ def summary_signals(
         {
             "format": format_label,
             "content_guidance": CONTENT_GUIDANCE.get(guide, "Use the available content and account context."),
-            "measured_signals": {LABELS[key]: _display(key, value) for key, value in measured.items()},
-            "compared_signals": {LABELS[key]: status for key, status in comparisons.items()},
-            "unavailable_signals": limitations,
+            "measured_signals": {
+                PER_REACH_SIGNALS.get(key, LABELS[key]): _display(key, value) for key, value in measured.items()
+            },
+            "compared_signals": {
+                PER_REACH_SIGNALS.get(key, LABELS[key]): status for key, (status, _) in comparisons.items()
+            },
+            "unavailable_signals": unavailable,
             "verdict": verdict,
-            "observation": " ".join(observations),
-            "limitations": " ".join(details),
+            "observation": observation,
+            "limitations": f"I can’t assess {_join(unavailable)}." if unavailable else "",
+            "hashtag_note": hashtag_note,
             "next_test": action,
-            "measure": LABELS[primary] if primary else "",
             "peer_caption": peer_caption,
-            "has_comparison": bool(peer_caption),
-            "untrusted_content_anchors": [value for value in (visuals, first_line, peer_caption) if value],
+            "has_comparison": bool(primary and primary in comparisons),
+            "quoted_excerpts": [value for value in (selected_excerpt, peer_caption) if value],
         },
         "",
         True,

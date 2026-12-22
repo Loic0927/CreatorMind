@@ -39,27 +39,29 @@ export function AnalysisPostMeta({
   description: string;
   refreshed: boolean;
   disabled?: boolean;
-  onRefresh: () => void;
+  onRefresh?: () => void;
 }) {
   return (
     <div className="mt-auto flex items-end justify-between gap-2 pt-2 text-xs leading-snug sm:text-[13px]">
       <p className="min-w-0 break-words text-muted">{description}</p>
-      <button
-        type="button"
-        aria-label={refreshed ? "Refreshed" : "Refresh metrics"}
-        disabled={refreshed || disabled}
-        onClick={onRefresh}
-        className="relative shrink-0 whitespace-nowrap text-right font-semibold text-primary after:absolute after:inset-x-0 after:-inset-y-2 disabled:opacity-50"
-      >
-        {refreshed ? (
-          "Refreshed"
-        ) : (
-          <>
-            <span className="sm:hidden">Refresh</span>
-            <span className="hidden sm:inline">Refresh metrics</span>
-          </>
-        )}
-      </button>
+      {onRefresh ? (
+        <button
+          type="button"
+          aria-label={refreshed ? "Refreshed" : "Refresh metrics"}
+          disabled={refreshed || disabled}
+          onClick={onRefresh}
+          className="relative shrink-0 whitespace-nowrap text-right font-semibold text-primary after:absolute after:inset-x-0 after:-inset-y-2 disabled:opacity-50"
+        >
+          {refreshed ? (
+            "Refreshed"
+          ) : (
+            <>
+              <span className="sm:hidden">Refresh</span>
+              <span className="hidden sm:inline">Refresh metrics</span>
+            </>
+          )}
+        </button>
+      ) : null}
     </div>
   );
 }

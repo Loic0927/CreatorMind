@@ -127,7 +127,9 @@ describe("AnalyzeTab", () => {
     },
   );
 
-  it("shows the summary availability in local time and waits for comparisons", async () => {
+  it("hides the report until the 24-hour mark and refreshes if the capture has not arrived", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T23:59:59Z"));
     const availableAt = "2026-11-02T00:00:00Z";
     const localTime = new Date(availableAt).toLocaleString(undefined, {
       month: "short",
@@ -139,15 +141,47 @@ describe("AnalyzeTab", () => {
       comparable: true,
       summary_status: "waiting_24h",
       summary_available_at: availableAt,
+      usual_ranges: [
+        {
+          metric: "views",
+          value: 200,
+          usual_min: 50,
+          usual_max: 100,
+          status: "above",
+          rank: 1,
+          group_size: 7,
+          band_start: 0,
+          band_end: 50,
+          marker: 100,
+        },
+      ],
     });
-    vi.mocked(getTrackedPost).mockResolvedValueOnce(post);
-    render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+    vi.mocked(getTrackedPost).mockResolvedValueOnce(post).mockResolvedValueOnce(post);
+    vi.mocked(refreshTrackedPost).mockResolvedValueOnce({
+      ...post,
+      analysis: { ...post.analysis!, summary_status: "ready" },
+    });
+    await act(async () => {
+      render(<AnalyzeTab session={session} initialId="tracked-post" onClear={() => {}} />);
+    });
     expect(
-      await screen.findByText(
-        `Your summary will be ready 24 hours after this post was published (around ${localTime}).`,
-      ),
+      screen.getByText(`Your analysis will be available 24 hours after this post was published (around ${localTime}).`),
     ).toBeInTheDocument();
-    expect(await screen.findByText("This comparison will appear after the summary is ready.")).toBeInTheDocument();
+    expect(screen.getByText("A tracked post")).toBeInTheDocument();
+    for (const label of ["Reach", "Engagement", "Usual range", "How this post compares", "Audience comments"]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: "Refresh metrics" })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(999));
+    expect(getTrackedPost).toHaveBeenCalledTimes(1);
+    expect(refreshTrackedPost).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(refreshTrackedPost).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Reach")).toBeInTheDocument();
+    expect(screen.getByText("Usual range")).toBeInTheDocument();
+    expect(screen.getByText("How this post compares")).toBeInTheDocument();
+    expect(screen.getByText("Audience comments")).toBeInTheDocument();
   });
 
   it.each([

@@ -147,7 +147,9 @@ def test_fact_extraction_normalizes_tags_and_uses_unrelated_creator_context():
     assert report.hashtag_evidence("#test", ())["preferred"] == []
 
 
-@pytest.mark.parametrize("media_type, label", [("IMAGE", "photo post"), ("CAROUSEL_ALBUM", "carousel post")])
+@pytest.mark.parametrize(
+    "media_type, label", [("IMAGE", "Instagram photo post"), ("CAROUSEL_ALBUM", "Instagram carousel post")]
+)
 def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, label):
     selected = _item(saves=15, average_watch_time_ms=12000)
     selected["media"].media_type = media_type
@@ -164,19 +166,53 @@ def test_summary_uses_photo_signals_and_only_same_format_examples(media_type, la
     facts = report.build_summary_facts(selected, context, _comments(), media, items=peers, now=NOW)
     summary = report.summary_template(facts)
     content = summary.insights[0]
-    assert summary.verdict.startswith(f"As a {label},") and "above" in summary.verdict and "saves" in summary.verdict
+    assert summary.verdict == f"This {label}’s save rate was above the same-format median (1.5% vs 0.55% of reach)."
     assert "Three small pots" in content.observation
-    assert "Three plants for a shady balcony" in content.observation
+    assert "Three plants for a shady balcony" not in content.observation
     assert "What I grew this weekend" in content.observation
-    assert "15 here versus 5" in content.observation
-    assert "profile visits at 4" in content.meaning and "conversion at 25%" in content.meaning
+    measured = report._get(facts, "summary_signals")["evidence"]["measured_signals"]
+    assert measured["profile visit rate"] == "0.4%" and measured["profile-visit-to-follow conversion"] == "25%"
     assert "#balconygarden" in content.meaning
     assert "caption opens" in content.meaning
     assert ("carousel swipe completion" in content.meaning) == (media_type == "CAROUSEL_ALBUM")
+    assert content.meaning.count("can’t assess") == 1
+    assert "Three small pots" not in summary.next_test
     assert "watch time" not in summary.model_dump_json() and "video completion" not in summary.model_dump_json()
     assert report._validate_summary_interpretation(
         {"interpretation": "Watch time appeared strong.", "next_test": "Bring the three small pots into focus."}, facts
     ) == (None, "unsupported_signal")
+
+
+@pytest.mark.parametrize(
+    ("saves", "reach", "expected"),
+    [
+        (47, 1000, "above the same-format median (4.7% vs 0.6% of reach)"),
+        (450, 100_000, "below the same-format median (0.45% vs 0.6% of reach)"),
+        (62, 10_000, "near the same-format median (0.62% vs 0.6% of reach)"),
+    ],
+)
+def test_reel_verdict_uses_normalized_median_even_inside_peer_min_max(saves, reach, expected):
+    selected = _item(saves=saves, reach=reach, shares=None)
+    peers = [_item("low", saves=5), _item("median", saves=6), _item("high", saves=100)]
+    for item in [selected, *peers]:
+        item["media"].media_type = "REELS"
+    video = _item("video", saves=200, reach=500)
+    facts = report.build_summary_facts(selected, "", _comments(), items=[*peers, video], now=NOW)
+    assert report.summary_template(facts).verdict == f"This Instagram Reel’s save rate was {expected}."
+
+
+def test_summary_does_not_expose_internal_terms_in_source_excerpts_or_hashtags():
+    selected = _item()
+    selected["media"].media_type = "IMAGE"
+    selected["media"].caption = "creator_context [Post Caption] Paper star #media_analysis"
+    context = serialize_account_context(AccountContextFields(preferred_hashtags=("media_analysis",)))
+    facts = report.build_summary_facts(selected, context, _comments())
+    summary = report.summary_template(facts)
+    visible = " ".join(
+        [summary.verdict, summary.insights[0].observation, summary.insights[0].meaning, summary.next_test]
+    )
+    assert "Paper star" in visible
+    assert not report.INTERNAL_SUMMARY_LABEL.search(visible)
 
 
 def test_comments_evidence_requires_consent_and_uses_top_twenty_by_likes():
@@ -509,7 +545,7 @@ def _diagnosis_payload(facts):
 
 _INTERPRETATION = {
     "interpretation": "The first line may leave the subject open.",
-    "next_test": "Replace “A caption” with the subject in the first line.",
+    "next_test": "Preview the paper star in the first frame.",
 }
 
 
@@ -618,6 +654,7 @@ def test_media_is_analyzed_once_and_summary_is_always_text_only(cache, monkeypat
     entries, _ = cache
     selected = _item(average_watch_time_ms=9000, shares=41)
     media = selected["media"]
+    media.caption = "The paper star folds flat"
     monkeypatch.setattr(report, "has_ai_processing_consent", lambda _: True)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3-flash-preview")
     monkeypatch.delenv("FEEDBACK_MEDIA_TIMEOUT_SECONDS", raising=False)
@@ -932,7 +969,9 @@ def test_summary_retry_names_the_unanchored_action(cache, monkeypatch):
     assert entries["user", "summary:selected"].provider == "gemini"
 
 
-@pytest.mark.parametrize("failure", ["schema", "truncated", "numbers_not_supplied"])
+@pytest.mark.parametrize(
+    "failure", ["schema", "truncated", "numbers_not_supplied", "internal_summary_label", "repeated_summary_excerpt"]
+)
 def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, failure):
     entries, _ = cache
     facts = report.build_summary_facts(
@@ -952,6 +991,12 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
             return "{}"
         if failure == "truncated":
             return report.GeminiGeneration(text='{"partial":', finish_reason="MAX_TOKENS")
+        if failure == "internal_summary_label":
+            return json.dumps(
+                _INTERPRETATION | {"interpretation": "[Creator Context] suggests a clearer post_caption."}
+            )
+        if failure == "repeated_summary_excerpt":
+            return json.dumps(_INTERPRETATION | {"interpretation": "Repeat “A caption” in the opening."})
         return json.dumps(_INTERPRETATION | {"interpretation": "There were 999999 views."})
 
     monkeypatch.setattr(report, "generate_gemini_content", generate)
@@ -972,7 +1017,8 @@ def test_summary_retries_and_audits_exact_invalid_reason(cache, monkeypatch, fai
     assert entries["user", "summary:selected"].provider == "template"
     assert 1 <= len(result.insights) <= 3 and all(item.meaning for item in result.insights)
     assert "Recorded metrics:" not in result.model_dump_json()
-    assert "As a video post" in result.verdict
+    assert "Instagram video post" in result.verdict
+    assert not report.INTERNAL_SUMMARY_LABEL.search(result.insights[0].meaning)
 
 
 def test_audit_failure_does_not_prevent_summary_from_becoming_ready(cache, monkeypatch):

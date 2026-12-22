@@ -10,17 +10,19 @@ export function AnalysisPostMeta({
   description: string;
   refreshed: boolean;
   disabled?: boolean;
-  onRefresh: () => void;
+  onRefresh?: () => void;
 }) {
   const isDisabled = refreshed || disabled;
   return (
     <View style={styles.row}>
       <Text style={styles.description}>{description}</Text>
-      <Pressable accessibilityRole="button" disabled={isDisabled} onPress={onRefresh} hitSlop={8}>
-        <Text style={[styles.refresh, isDisabled && styles.disabled]}>
-          {refreshed ? "Refreshed" : "Refresh metrics"}
-        </Text>
-      </Pressable>
+      {onRefresh ? (
+        <Pressable accessibilityRole="button" disabled={isDisabled} onPress={onRefresh} hitSlop={8}>
+          <Text style={[styles.refresh, isDisabled && styles.disabled]}>
+            {refreshed ? "Refreshed" : "Refresh metrics"}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

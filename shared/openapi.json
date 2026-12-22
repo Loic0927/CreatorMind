@@ -301,7 +301,6 @@
             "type": "string"
           },
           "meaning": {
-            "minLength": 1,
             "title": "Meaning",
             "type": "string"
           },

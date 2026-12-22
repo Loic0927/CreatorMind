@@ -287,13 +287,14 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     def gemini(prompt, **kwargs):
         facts = json.loads(prompt.removeprefix("FACTS_JSON="))
         signals = instagram_feedback._get(facts, "summary_signals")["evidence"]
-        assert signals["measured_signals"] == {"comments": "10"}
+        assert signals["measured_signals"] == {}
+        assert "reach for interaction rates" in signals["unavailable_signals"]
         assert not any(fact["id"] == "comparison_rows" for fact in facts)
         assert "image_bytes" not in kwargs
         calls.append(prompt)
         if response == "provider_error":
             raise instagram_feedback.GeminiUpstreamError("provider temporarily unavailable")
-        payload = TIKTOK_INTERPRETATION | {"next_test": "Replace “Coin” with the name of the coin trick."}
+        payload = TIKTOK_INTERPRETATION | {"next_test": "Preview the coin trick’s reveal in the opening."}
         if response == "missing_section":
             del payload["next_test"]
         if response == "unsupported_number":
@@ -316,6 +317,7 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     cached = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert cached["summary_status"] == "ready"
     assert cached["summary_sections"]["verdict"] == result["summary_sections"]["verdict"]
+    assert cached["summary_sections"]["verdict"].startswith("This TikTok video")
     assert ("coin trick" in cached["summary_sections"]["next_test"]) == (response == "valid")
     assert cached["audience_comments"]["state"] == "unavailable"
 
@@ -480,7 +482,7 @@ def test_tiktok_cover_is_analyzed_in_the_background(monkeypatch, tiktok_environm
             item["fact_id"] == "summary_signals" and "cover" in item["observation"]
             for item in analysis["summary_sections"]["insights"]
         )
-        assert "can’t assess the first two seconds" in analysis["summary_sections"]["insights"][0]["meaning"]
+        assert "the video’s first two seconds" in analysis["summary_sections"]["insights"][0]["meaning"]
     tiktok_environment.refresh_tracked_post("user-1", post["id"], video | {"cover_image_url": f"{cover}?signature=new"})
     tiktok_feedback.refresh_tiktok_feedback("user-1", post["id"])
     assert len(downloads) == (1 if scenario == "cover" else 2)
@@ -607,7 +609,10 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     assert analysis["usual_ranges"] == []
     evidence = analysis["summary_sections"]["insights"]
     assert 1 <= len(evidence) <= 3
-    assert all(item["meaning"] for item in evidence)
+    detail = " ".join(item["observation"] + " " + item["meaning"] for item in evidence)
+    assert detail.count("I can’t assess") == 1
+    assert "video completion rate" in detail
+    assert "This TikTok video" in analysis["summary_sections"]["verdict"]
 
 
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):

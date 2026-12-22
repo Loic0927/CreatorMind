@@ -146,7 +146,7 @@ const missingComparison = postWithUnavailableComparison(null, "lifetime", {
 });
 
 describe("TrackingReportScreen", () => {
-  it("shows the TikTok waiting message and metrics while the summary is unavailable", async () => {
+  it("shows the TikTok post and hides report data until the 24-hour mark", async () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date("2026-11-01T23:00:00Z"));
     const post = tikTokPost("", {
@@ -160,9 +160,12 @@ describe("TrackingReportScreen", () => {
       <TrackingReportScreen accessToken="token" initialTikTok={post} initialPlatform="TikTok" />,
     );
 
-    expect(view.getByText(/Your summary will be ready 24 hours/)).toBeTruthy();
-    expect(view.getByText((1200).toLocaleString())).toBeTruthy();
+    expect(view.getByText(/Your analysis will be available 24 hours/)).toBeTruthy();
+    expect(view.getByText("A tracked TikTok")).toBeTruthy();
+    expect(view.queryByText((1200).toLocaleString())).toBeNull();
     expect(view.queryByText("Usual range")).toBeNull();
+    expect(view.queryByText("Audience comments")).toBeNull();
+    expect(view.queryByText("Refresh metrics")).toBeNull();
     expect(refreshTikTokTrackedPost).not.toHaveBeenCalled();
   });
 
@@ -312,7 +315,9 @@ describe("TrackingReportScreen", () => {
     },
   );
 
-  it("shows the summary availability in local time and waits for comparisons", async () => {
+  it("shows when Instagram analysis unlocks in local time and hides report data", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-11-01T23:00:00Z"));
     const availableAt = "2026-11-02T00:00:00Z";
     const localTime = new Date(availableAt).toLocaleString(undefined, {
       month: "short",
@@ -328,9 +333,21 @@ describe("TrackingReportScreen", () => {
     jest.mocked(getTrackedPost).mockResolvedValueOnce(post);
     const view = await render(<TrackingReportScreen accessToken="token" initial={post} />);
     expect(
-      await view.findByText(`Your summary will be ready 24 hours after this post was published (around ${localTime}).`),
+      await view.findByText(
+        `Your analysis will be available 24 hours after this post was published (around ${localTime}).`,
+      ),
     ).toBeTruthy();
-    expect(await view.findByText("This comparison will appear after the summary is ready.")).toBeTruthy();
+    expect(view.getByText("A tracked post")).toBeTruthy();
+    for (const label of [
+      "Reach",
+      "Engagement rate",
+      "Usual range",
+      "How this post compares",
+      "Audience comments",
+      "Refresh metrics",
+    ]) {
+      expect(view.queryByText(label)).toBeNull();
+    }
   });
 
   it("shows structured summary and comparison cards with a verdict", async () => {

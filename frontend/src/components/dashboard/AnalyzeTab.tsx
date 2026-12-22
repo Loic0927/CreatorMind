@@ -139,6 +139,7 @@ export function AnalyzeTab({
   };
 
   const analysis = post?.analysis;
+  const waitingForAnalysis = analysis?.summary_status === "waiting_24h";
   const summary = analysis?.summary_sections;
   const comparison =
     analysis?.summary_status === "ready" || analysis?.comparison_feedback_status === "ready"
@@ -261,97 +262,103 @@ export function AnalyzeTab({
                 <AnalysisPostMeta
                   description={`${shortDate(post.media.published_at)} · ${analysis?.media_format ?? "Post"} · ${analysis?.age_days ?? 0} days`}
                   refreshed={cooldown}
-                  onRefresh={report.refresh}
+                  onRefresh={waitingForAnalysis ? undefined : report.refresh}
                 />
               </div>
             </div>
-            <div className="mt-5 grid grid-cols-3 gap-3">
-              <Headline label="Reach" value={formatNumber(post.latest?.reach)} />
-              <Headline label="Views" value={formatNumber(post.latest?.views)} />
-              <Headline label="Engagement" value={formatRate(post.latest?.engagement_rate)} />
-            </div>
+            {!waitingForAnalysis ? (
+              <div className="mt-5 grid grid-cols-3 gap-3">
+                <Headline label="Reach" value={formatNumber(post.latest?.reach)} />
+                <Headline label="Views" value={formatNumber(post.latest?.views)} />
+                <Headline label="Engagement" value={formatRate(post.latest?.engagement_rate)} />
+              </div>
+            ) : null}
           </Card>
 
-          {analysis && (summary || analysis.summary_status === "waiting_24h") ? (
+          {summary || waitingForAnalysis ? (
             <Card>
               <h2 className="text-xl font-black">Summary</h2>
-              {summary ? (
-                <PostSummarySections summary={summary} />
-              ) : (
+              {waitingForAnalysis ? (
                 <p className="mt-3 text-[15px] leading-5 text-muted">
-                  {summaryWaitingMessage(analysis.summary_available_at)}
+                  {summaryWaitingMessage(analysis?.summary_available_at)}
                 </p>
-              )}
+              ) : summary ? (
+                <PostSummarySections summary={summary} />
+              ) : null}
             </Card>
           ) : null}
 
-          {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
+          {!waitingForAnalysis ? (
             <>
-              <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} />
-              <UsualRangeCard rows={analysis.usual_ranges} />
-            </>
-          ) : !analysis?.comparable ? (
-            <Card>
-              <p className="text-sm text-muted">{comparisonUnavailableMessage(analysis)}</p>
-            </Card>
-          ) : null}
-
-          {analysis?.comparable ? (
-            <PostComparisonFeedback
-              comparison={comparison}
-              message={
-                analysis.summary_status !== "ready"
-                  ? "This comparison will appear after the summary is ready."
-                  : analysis.comparison_feedback_status === "pending"
-                    ? "Your comparison is being prepared."
-                    : "There isn’t enough shared metric data to show a comparison yet."
-              }
-            />
-          ) : null}
-
-          {analysis ? (
-            <Card>
-              <h2 className="text-xl font-black">Audience comments</h2>
-              <p className="mt-4 text-sm text-muted">
-                {analysis.audience_comments.description ??
-                  analysis.audience_comments.message ??
-                  "Audience comments are not available yet."}
-              </p>
-              {analysis.audience_comments.state === "consent_required" ? (
-                <button
-                  type="button"
-                  onClick={() => setConsentDialogOpen(true)}
-                  className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover"
-                >
-                  Review AI data use
-                </button>
-              ) : null}
-              {analysis.audience_comments.items?.length ? (
+              {analysis?.comparable && analysis.usual_ranges.length > 0 ? (
                 <>
-                  <button
-                    type="button"
-                    aria-expanded={showComments}
-                    onClick={() => setShowComments((current) => !current)}
-                    className="mt-4 min-h-10 text-sm font-black text-primary-hover"
-                  >
-                    {showComments ? "Hide comments" : `Show comments (${analysis.audience_comments.items.length})`}
-                  </button>
-                  {showComments ? (
-                    <ul className="mt-2 divide-y divide-line border-t border-line">
-                      {analysis.audience_comments.items.map((comment) => (
-                        <li key={`${comment.timestamp}-${comment.text}`} className="py-3">
-                          <p className="whitespace-pre-wrap text-sm text-ink">{comment.text}</p>
-                          <p className="mt-1 text-xs text-muted">
-                            {shortDate(comment.timestamp)} · {comment.like_count}{" "}
-                            {comment.like_count === 1 ? "like" : "likes"}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
+                  <FindingsGrid standsOut={analysis.stands_out} weaker={analysis.weaker} />
+                  <UsualRangeCard rows={analysis.usual_ranges} />
                 </>
+              ) : !analysis?.comparable ? (
+                <Card>
+                  <p className="text-sm text-muted">{comparisonUnavailableMessage(analysis)}</p>
+                </Card>
               ) : null}
-            </Card>
+
+              {analysis?.comparable ? (
+                <PostComparisonFeedback
+                  comparison={comparison}
+                  message={
+                    analysis.summary_status !== "ready"
+                      ? "This comparison will appear after the summary is ready."
+                      : analysis.comparison_feedback_status === "pending"
+                        ? "Your comparison is being prepared."
+                        : "There isn’t enough shared metric data to show a comparison yet."
+                  }
+                />
+              ) : null}
+
+              {analysis ? (
+                <Card>
+                  <h2 className="text-xl font-black">Audience comments</h2>
+                  <p className="mt-4 text-sm text-muted">
+                    {analysis.audience_comments.description ??
+                      analysis.audience_comments.message ??
+                      "Audience comments are not available yet."}
+                  </p>
+                  {analysis.audience_comments.state === "consent_required" ? (
+                    <button
+                      type="button"
+                      onClick={() => setConsentDialogOpen(true)}
+                      className="mt-4 min-h-10 rounded-xl bg-primary px-4 text-sm font-black text-white hover:bg-primary-hover"
+                    >
+                      Review AI data use
+                    </button>
+                  ) : null}
+                  {analysis.audience_comments.items?.length ? (
+                    <>
+                      <button
+                        type="button"
+                        aria-expanded={showComments}
+                        onClick={() => setShowComments((current) => !current)}
+                        className="mt-4 min-h-10 text-sm font-black text-primary-hover"
+                      >
+                        {showComments ? "Hide comments" : `Show comments (${analysis.audience_comments.items.length})`}
+                      </button>
+                      {showComments ? (
+                        <ul className="mt-2 divide-y divide-line border-t border-line">
+                          {analysis.audience_comments.items.map((comment) => (
+                            <li key={`${comment.timestamp}-${comment.text}`} className="py-3">
+                              <p className="whitespace-pre-wrap text-sm text-ink">{comment.text}</p>
+                              <p className="mt-1 text-xs text-muted">
+                                {shortDate(comment.timestamp)} · {comment.like_count}{" "}
+                                {comment.like_count === 1 ? "like" : "likes"}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </>
+                  ) : null}
+                </Card>
+              ) : null}
+            </>
           ) : null}
         </div>
       )}

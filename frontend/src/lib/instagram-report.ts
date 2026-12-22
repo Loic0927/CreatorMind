@@ -29,14 +29,14 @@ export function comparisonUnavailableMessage(analysis?: PostAnalysisView) {
 }
 
 export function summaryWaitingMessage(availableAt?: string | null) {
-  if (!availableAt) return "Your summary needs data collected at least 24 hours after this post was published.";
+  if (!availableAt) return "Your analysis needs data collected at least 24 hours after this post was published.";
   const localTime = new Date(availableAt).toLocaleString(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
-  return `Your summary will be ready 24 hours after this post was published (around ${localTime}).`;
+  return `Your analysis will be available 24 hours after this post was published (around ${localTime}).`;
 }
 
 export function useAnalysisReport<T extends AnalyzedPost>(
@@ -178,10 +178,16 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
         const analysis = post.analysis;
         const summaryPending = analysis?.summary_status === "pending";
         const comparisonPending = analysis?.comparison_feedback_status === "pending";
+        const msUntilAvailable =
+          analysis?.summary_status === "waiting_24h" && analysis.summary_available_at
+            ? Date.parse(analysis.summary_available_at) - Date.now()
+            : undefined;
+        const captureDue = msUntilAvailable !== undefined && msUntilAvailable <= 0;
         const summaryNeedsRefresh =
-          summaryPending &&
-          ("video_id" in post || analysis?.summary_sections?.insights[0]?.fact_id === "summary_signals");
-        if (!analysis || summaryPending || comparisonPending) {
+          captureDue ||
+          (summaryPending &&
+            ("video_id" in post || analysis?.summary_sections?.insights[0]?.fact_id === "summary_signals"));
+        if (!analysis || summaryPending || comparisonPending || captureDue) {
           onPending(post);
           if (refreshFeedback && ((analysis?.summary_status === "ready" && comparisonPending) || summaryNeedsRefresh)) {
             check(refreshFeedback);
@@ -193,12 +199,11 @@ function scheduleFeedbackRefresh<T extends AnalyzedPost>({
 
         clearTimeout(deadline);
         onReady(post);
-        if (analysis.summary_status === "waiting_24h" && analysis.summary_available_at) {
-          const delay = Math.max(30_000, Date.parse(analysis.summary_available_at) - Date.now());
+        if (msUntilAvailable !== undefined && msUntilAvailable > 0) {
           nextPoll = setTimeout(() => {
             startDeadline();
-            check(poll, "video_id" in post ? refreshWhenAvailable : undefined);
-          }, delay);
+            check(poll, refreshWhenAvailable);
+          }, msUntilAvailable);
         }
       })
       .catch(fail);
