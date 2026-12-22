@@ -445,15 +445,20 @@ export function SettingsTab({ session, onLogout }: { session: Session; onLogout:
           </div>
         </Panel>
       </div>
-      <p className="pb-3 pt-7 text-center text-sm text-muted">
-        <Link href="/privacy" className="font-bold text-primary-hover underline underline-offset-2">
+      <nav
+        aria-label="Legal pages"
+        className="flex flex-wrap justify-center gap-x-5 gap-y-2 pb-3 pt-7 text-sm font-bold text-primary-hover"
+      >
+        <Link href="/privacy" className="underline underline-offset-2">
           Privacy
         </Link>
-        <span aria-hidden="true"> · </span>
-        <Link href="/terms" className="font-bold text-primary-hover underline underline-offset-2">
+        <Link href="/terms" className="underline underline-offset-2">
           Terms
         </Link>
-      </p>
+        <Link href="/restrictions" className="underline underline-offset-2">
+          Restrictions
+        </Link>
+      </nav>
     </div>
   );
 }

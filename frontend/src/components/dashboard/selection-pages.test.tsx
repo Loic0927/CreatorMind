@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -119,8 +119,14 @@ describe("selection controls on active pages", () => {
     await screen.findByRole("button", { name: "Save settings" });
 
     expect(screen.queryByRole("heading", { name: "AI processing" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-    expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
+    const legalNav = screen.getByRole("navigation", { name: "Legal pages" });
+    const links = within(legalNav).getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Privacy", "/privacy"],
+      ["Terms", "/terms"],
+      ["Restrictions", "/restrictions"],
+    ]);
+    expect(legalNav).toHaveTextContent(/^Privacy\s*Terms\s*Restrictions$/);
   });
 
   it("shows the TikTok login control and explains when Login Kit is not configured", async () => {

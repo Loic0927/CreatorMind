@@ -208,15 +208,13 @@ export default function HomePage() {
         <footer className="flex flex-col gap-3 py-10 text-[15px] font-medium text-[#4F5F86] md:flex-row md:items-center md:justify-between">
           <span>© {year} PostBridge</span>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-3">
-            <div className="inline-flex items-center gap-2 whitespace-nowrap">
+            <div className="inline-flex items-center gap-5 whitespace-nowrap">
               <Link href="/privacy" className="hover:text-[#076BD1]">
                 Privacy
               </Link>
-              <span aria-hidden="true">·</span>
               <Link href="/terms" className="hover:text-[#076BD1]">
                 Terms
               </Link>
-              <span aria-hidden="true">·</span>
               <Link href="/restrictions" className="hover:text-[#076BD1]">
                 Restrictions
               </Link>

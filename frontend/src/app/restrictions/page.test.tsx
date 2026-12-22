@@ -18,12 +18,14 @@ describe("/restrictions", () => {
   it("links to Privacy, Terms and Restrictions in order in the home footer", () => {
     render(<HomePage />);
 
-    const footerLinks = within(screen.getByRole("navigation", { name: "Footer" })).getAllByRole("link");
+    const footer = screen.getByRole("navigation", { name: "Footer" });
+    const footerLinks = within(footer).getAllByRole("link");
     expect(footerLinks.slice(0, 3).map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["Privacy", "/privacy"],
       ["Terms", "/terms"],
       ["Restrictions", "/restrictions"],
     ]);
+    expect(footer).not.toHaveTextContent(/[.·]/);
   });
 
   it("shows Facebook, Threads and X only as coming soon", () => {
