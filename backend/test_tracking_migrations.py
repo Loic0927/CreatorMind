@@ -6,7 +6,10 @@ from sqlalchemy import create_engine, inspect, text
 
 
 def _config() -> Config:
-    return Config("alembic.ini")
+    # Keep the CLI logging configuration from disabling other tests' loggers.
+    config = Config()
+    config.set_main_option("script_location", "backend/alembic")
+    return config
 
 
 def _url(path):

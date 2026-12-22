@@ -317,7 +317,13 @@ def test_tiktok_detail_returns_immediately_and_reuses_background_summary(monkeyp
     cached = tiktok_api.tracked_post(post["id"], user=user)["analysis"]
     assert cached["summary_status"] == "ready"
     assert cached["summary_sections"]["verdict"] == result["summary_sections"]["verdict"]
-    assert cached["summary_sections"]["verdict"].startswith("This TikTok video")
+    assert "87 views" in cached["summary_sections"]["verdict"]
+    assert "41 likes" in cached["summary_sections"]["verdict"]
+    assert "58.6% engagement" in cached["summary_sections"]["verdict"]
+    verdict, explanation, next_test = cached["summary"].split("\n\n")
+    assert verdict == cached["summary_sections"]["verdict"]
+    assert "Display API does not provide watch time" in explanation
+    assert next_test == cached["summary_sections"]["next_test"]
     assert ("coin trick" in cached["summary_sections"]["next_test"]) == (response == "valid")
     assert cached["audience_comments"]["state"] == "unavailable"
 
@@ -602,8 +608,11 @@ def test_tiktok_tracked_list_includes_account_insight(monkeypatch, tiktok_enviro
     assert len(ready["items"]) == 6
 
 
-@pytest.mark.parametrize("metrics", [{}, {"views": 0}, {"likes": 1_000_000}])
-def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics):
+@pytest.mark.parametrize(
+    "metrics, expected",
+    [({}, "too little measured evidence"), ({"views": 0}, "0 views"), ({"likes": 1_000_000}, "1,000,000 likes")],
+)
+def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_environment, metrics, expected):
     now = datetime.now(UTC)
     selected = {"id": "selected", "published_at": now - timedelta(days=2), "metrics_updated_at": now, **metrics}
     analysis = tiktok_api._tiktok_analysis(selected, [selected, {"id": "peer", **metrics}], user_id="user-1")
@@ -616,6 +625,7 @@ def test_tiktok_summary_fallback_is_sectioned_with_missing_metrics(tiktok_enviro
     assert detail.count("I can’t assess") == 1
     assert "Display API does not provide watch time" in detail
     assert "This TikTok video" in analysis["summary_sections"]["verdict"]
+    assert expected in analysis["summary_sections"]["verdict"]
 
 
 def test_callback_encrypts_both_tokens_and_redirects_without_secrets(monkeypatch, tiktok_environment):

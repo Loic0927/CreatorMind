@@ -1,5 +1,7 @@
+import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 import backend.services.gemini as gemini
@@ -9,6 +11,7 @@ from backend.services.gemini import (
     GeminiUpstreamError,
     generate_gemini_content,
 )
+from backend.services.instagram_feedback import VideoSummaryInterpretation
 
 
 class FakeModels:
@@ -289,3 +292,32 @@ def test_response_schema_sent_to_gemini_strips_additional_properties_recursively
     assert_no_additional_properties(sent_schema)
     assert schema["additionalProperties"] is False
     assert schema["properties"]["evidence"]["items"]["additionalProperties"] is False
+
+
+def test_video_summary_schema_sends_grounded_edit_choices_to_gemini():
+    from google import genai
+    from google.genai import types
+
+    payload = {
+        "interpretation": "A shorter setup may make the reveal easier to follow.",
+        "next_test": {"cue": "key_moment_description", "edit": "preview_earlier", "content_type": "demonstration"},
+    }
+
+    def respond(request):
+        schema = json.loads(request.content)["generationConfig"]["responseSchema"]
+        edit = schema["properties"]["next_test"]
+        assert set(edit["required"]) == {"cue", "edit", "content_type"}
+        assert "key_moment_description" in edit["properties"]["cue"]["enum"]
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]})
+
+    options = types.HttpOptions(client_args={"transport": httpx.MockTransport(respond)})
+    with genai.Client(api_key="test-key", http_options=options) as client:
+        result = generate_gemini_content(
+            "Return a grounded edit",
+            api_key="test-key",
+            model_name="gemini-3-flash-preview",
+            client_factory=lambda *_: client,
+            response_mime_type="application/json",
+            response_schema=VideoSummaryInterpretation.model_json_schema(),
+        )
+    assert VideoSummaryInterpretation.model_validate_json(result).next_test.edit == "preview_earlier"

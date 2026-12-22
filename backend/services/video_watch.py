@@ -5,6 +5,7 @@ from math import isfinite
 from pydantic import BaseModel
 
 INSTAGRAM_VIDEO_TYPES = {"REELS", "VIDEO"}
+STRONG_WATCH_RATIO_PCT = 60
 
 
 class InstagramVideoWatch(BaseModel):

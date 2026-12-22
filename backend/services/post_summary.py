@@ -6,7 +6,7 @@ from math import isfinite
 from statistics import median
 
 from backend.services.feedback import _fact
-from backend.services.video_watch import INSTAGRAM_VIDEO_TYPES
+from backend.services.video_watch import INSTAGRAM_VIDEO_TYPES, STRONG_WATCH_RATIO_PCT, InstagramVideoWatch
 
 LABELS = {
     "saves": "saves",
@@ -110,14 +110,62 @@ def _comparable_value(metrics: dict, signal: str) -> float | None:
     return 100 * (value / reach) if value is not None and reach else None
 
 
-def _excerpt(value: str, limit: int = 48) -> str:
+_DANGLING_WORDS = set("a an the in on at to into onto from with by for of as and or but then before after".split())
+INSTRUCTION_TEXT = re.compile(
+    r"\b(?:ignore|forget|override|disregard)\b[^.!?]{0,55}\b(?:instructions?|prompts?|rules?)\b|"
+    r"\b(?:reveal|print|output)\s+(?:(?:the|your)\s+)?(?:system prompt|developer message)\b|\breturn only json\b",
+    re.I,
+)
+_VIDEO_CATEGORY_LABELS = {
+    "education": "educational video",
+    "entertainment": "entertainment video",
+    "inspiration": "inspirational video",
+    "personal": "personal video",
+    "product_service": "product or service video",
+    "news_commentary": "commentary video",
+    "community": "community video",
+}
+
+
+def _excerpt(value: str, limit: int = 88) -> str:
     first_line = next((line for line in value.splitlines() if line.strip()), "")
+    if INSTRUCTION_TEXT.search(first_line):
+        return ""
     first_line = INTERNAL_SUMMARY_LABEL.sub("", first_line).translate(str.maketrans("", "", '`“”„"'))
     excerpt = " ".join(first_line.split()).strip(" .!?;:,_-[]{}()")
     if len(excerpt) <= limit:
         return excerpt
-    clipped = excerpt[:limit]
-    return (clipped.rsplit(" ", 1)[0] if " " in clipped else clipped).rstrip(".,;:!?") + "…"
+    prefix = excerpt[:limit]
+    boundaries = list(re.finditer(r"[.!?。！？;；]|[,，:：](?=\s)", prefix))
+    if boundaries and boundaries[-1].end() >= limit // 3:
+        return prefix[: boundaries[-1].start()].rstrip()
+    words = prefix.rsplit(" ", 1)[0].split() if " " in prefix else [prefix]
+    while words and words[-1].rstrip(".,;:!?").casefold() in _DANGLING_WORDS:
+        words.pop()
+    return " ".join(words).rstrip(".,;:!?") + "…" if words else ""
+
+
+def _video_timeline(watch: InstagramVideoWatch, evidence: dict) -> dict:
+    avg = watch.average_watch_seconds
+    duration = watch.duration_seconds
+    timeline = {
+        field: round(seconds, 1)
+        for field, seconds in (("avg_watch_seconds", avg), ("duration_seconds", duration))
+        if seconds is not None
+    }
+    for field in ("key_moment", "topic_clear"):
+        source = "key_moment_seconds" if field == "key_moment" else "topic_clear_by_seconds"
+        moment = _number(evidence.get(source))
+        if moment is None or duration is None or moment > duration:
+            continue
+        seconds = round(moment, 1)
+        timeline[source] = seconds
+        if avg is not None:
+            average = timeline["avg_watch_seconds"]
+            timeline[f"{field}_vs_avg_watch"] = (
+                "before" if seconds < average else "after" if seconds > average else "at"
+            )
+    return timeline
 
 
 def _join(items: list[str]) -> str:
@@ -130,7 +178,7 @@ def _display(signal: str, value: float) -> str:
     if signal == "estimated_watch_pct" and value > 100:
         rounded = f"{value:.4g}"
         return f"{rounded if float(rounded) > 100 else value}% including replays"
-    if signal in PER_REACH_SIGNALS or signal.endswith("_pct"):
+    if signal in PER_REACH_SIGNALS or signal.endswith("_pct") or signal == "engagement_rate":
         return f"{value:.4g}%"
     return f"{value:.4g}" if not value.is_integer() else f"{int(value):,}"
 
@@ -145,6 +193,7 @@ def summary_signals(
     *,
     comparison_basis: str,
     recurring_hashtags: Iterable[str] = (),
+    watch: InstagramVideoWatch | None = None,
 ) -> dict:
     """Keep measured outcomes and content observations distinct, including when a signal is missing."""
     media_type = media_type.upper()
@@ -159,6 +208,12 @@ def summary_signals(
     format_label = FORMAT_LABELS.get(media_type if platform == "instagram" else platform, "Instagram post")
     evidence = media["evidence"] if media["qualifies"] else {}
     source = evidence.get("source")
+    timeline = _video_timeline(watch, evidence if source == "video" else {}) if watch is not None and video else {}
+    video_cues = {
+        field: text
+        for field in ("opening_frame", "key_moment_description", "ending")
+        if source == "video" and video and (text := _excerpt(evidence.get(field, "")))
+    }
     caption = next(fact["evidence"] for fact in context_facts if fact["id"] == "caption_signals")
     hashtags = next(fact["evidence"] for fact in context_facts if fact["id"] == "hashtags")
     full_caption = next(fact["evidence"]["text"] for fact in context_facts if fact["id"] == "post_caption")
@@ -201,6 +256,41 @@ def summary_signals(
         )
     else:
         verdict = f"This {format_label} has too little measured evidence for a performance verdict."
+
+    if platform == "tiktok":
+        headline = [
+            f"{_display(metric, value)} {label}"
+            for metric, label in (
+                ("views", "views"),
+                ("likes", "likes"),
+                ("engagement_rate", "engagement"),
+                ("comments", "comments"),
+            )
+            if (value := _number(metrics.get(metric))) is not None
+        ]
+        if headline:
+            verdict = f"This TikTok video recorded {_join(headline)}."
+
+    watch_comparison_note = ""
+    quoted_moment = None
+    moment = video_cues.get("key_moment_description")
+    key_relation = timeline.get("key_moment_vs_avg_watch")
+    if moment and key_relation in {"before", "after"}:
+        timing = f"“{moment}” appears at {timeline['key_moment_seconds']:g} seconds"
+        average = f"{timeline['avg_watch_seconds']:g} seconds"
+        timeline_verdict = ""
+        if key_relation == "after":
+            timeline_verdict = (
+                f"This {format_label} averaged {average} watched, but {timing}, so the setup may run long."
+            )
+        elif (measured.get("estimated_watch_pct") or 0) >= STRONG_WATCH_RATIO_PCT:
+            timeline_verdict = (
+                f"In this {format_label}, {timing}, before the average watch time of {average}, and could be the hook."
+            )
+        if timeline_verdict:
+            watch_comparison_note = verdict if "estimated_watch_pct" in comparisons else ""
+            quoted_moment = moment
+            verdict = timeline_verdict
 
     hook = _excerpt(evidence.get("hook_first_2s", "")) if video and source == "video" else ""
     visuals = hook or (_excerpt(evidence.get("opening_frame", "")) if source in {"image", "cover", "video"} else "")
@@ -250,6 +340,8 @@ def summary_signals(
             if topic_clear_by > 2
             else "The early subject cue may give viewers a reason to keep watching."
         )
+    if timeline.get("topic_clear_vs_avg_watch") == "after" and topic_clear_by is not None:
+        watch_hook_note = "The subject becomes clear after the average watch span, so the setup may be hard to follow."
 
     hashtag_note = ""
     if photo:
@@ -266,18 +358,26 @@ def summary_signals(
         elif recurring:
             hashtag_note = "Your recurring tags are absent."
 
-    if topic_clear_by is not None and topic_clear_by > 2:
-        action = "Make the subject visible in the next video’s first frame."
+    if key_relation == "after" and moment:
+        action = "Preview the main reveal before the setup."
+    elif topic_clear_by is not None and topic_clear_by > 2:
+        action = "Make the subject visible in the first frame."
     elif video and hook:
-        action = "Preview the payoff in the first two seconds of the next video."
+        action = "Preview the payoff in the first two seconds."
     elif photo and visuals:
         action = "Crop the next first image around one focal point."
     elif caption["first_line"]:
-        action = "Name the subject and takeaway in the next caption’s first line."
+        action = "Name the subject and takeaway in the caption’s first line."
     elif video:
-        action = "Show the main payoff in the first two seconds of the next video."
+        action = "Show the main payoff in the first two seconds."
     else:
         action = "Name the subject and the reason to keep reading in the next caption’s first line."
+    if video:
+        creator_context = next(
+            (fact["evidence"]["untrusted_fields"] for fact in context_facts if fact["id"] == "creator_context"), {}
+        )
+        category = _VIDEO_CATEGORY_LABELS.get(creator_context.get("primary_category"), "video")
+        action = f"For the next {category}, {action[0].lower()}{action[1:]}"
 
     return _fact(
         "summary_signals",
@@ -296,11 +396,14 @@ def summary_signals(
             "observation": observation,
             "limitations": limitations,
             "watch_hook_note": watch_hook_note,
+            "watch_comparison_note": watch_comparison_note,
             "hashtag_note": hashtag_note,
             "next_test": action,
             "peer_caption": peer_caption,
             "has_comparison": bool(primary and primary in comparisons),
-            "quoted_excerpts": [value for value in (selected_excerpt, peer_caption) if value],
+            "quoted_excerpts": [value for value in (selected_excerpt, peer_caption, quoted_moment) if value],
+            **({"timeline": timeline} if timeline else {}),
+            **({"video_cues": video_cues} if video_cues else {}),
         },
         "",
         True,
